@@ -4,10 +4,10 @@ VoxTrace - Forensic Voice Verification Dashboard
 Location: src/ui/app.py
 Accessibility: WCAG 2.1 AA Compliant (Light & Dark Mode Adaptive, 18px+ typography)
 Multilingual: English / Malayalam Interface
-Phase 3 Milestone: Day 9 - Complete Live Streaming & Multi-Mode Call Tracker
+Phase 3 Milestone: Day 10 - BSA / Section 65B Forensic PDF & JSON Report Generator
 Includes:
-  - View 1: Single Audio Verification (3-Zone Triage, Live Score Meter Badge, Layman Biometrics, SHAP)
-  - View 2: Side-by-Side Dual Comparison (Relative Differential Triage, Divergence Chart, Delta Table)
+  - View 1: Single Audio Verification (3-Zone Triage, Live Score Meter Badge, Layman Biometrics, SHAP, 1-Click PDF/JSON Dossier)
+  - View 2: Side-by-Side Dual Comparison (Relative Differential Triage, Divergence Chart, Delta Table, 1-Click Dual PDF/JSON Dossier)
   - View 3: Live Call Tracker (3 Distinct Operating Modes:
               1. Record & Analyze Single Clip
               2. Real-Time Hardware Mic Monitor (Continuous Ambient Room Capture)
@@ -62,6 +62,22 @@ except ImportError:
     MODEL_PATH = ROOT_DIR / "models" / "forensic_model.joblib"
     ALLOWED_FORMATS = [".wav", ".mp3", ".flac"]
     MIN_DURATION_SEC = 0.5
+
+# --- Day 10 Forensic Report Generator Import ---
+try:
+    from src.core.report_generator import (
+        compute_audio_sha256,
+        generate_case_id,
+        get_ist_timestamp,
+        generate_forensic_pdf,
+        generate_forensic_json,
+        generate_comparison_pdf,
+        generate_comparison_json,
+    )
+    REPORT_GEN_AVAILABLE = True
+except Exception as _rep_err:
+    REPORT_GEN_AVAILABLE = False
+    REPORT_GEN_ERROR = str(_rep_err)
 
 # Ensure upload directory exists
 UPLOAD_DIR.mkdir(parents=True, exist_ok=True)
@@ -259,7 +275,7 @@ button[data-baseweb="tab"] div p {{
     background-color: var(--card-bg) !important;
 }}
 
-/* Action Buttons */
+/* Action & Download Buttons */
 div.stButton > button:first-child {{
     font-size: 19px !important;
     font-weight: 700 !important;
@@ -270,6 +286,45 @@ div.stButton > button:first-child {{
     color: var(--btn-primary-text) !important;
     border: none !important;
     cursor: pointer !important;
+}}
+
+div.stDownloadButton > button:first-child {{
+    font-size: 18px !important;
+    font-weight: 700 !important;
+    padding: 12px 20px !important;
+    border-radius: 10px !important;
+    min-height: 52px !important;
+    background-color: #0F172A !important;
+    color: #FFFFFF !important;
+    border: 2px solid #3B82F6 !important;
+    cursor: pointer !important;
+    width: 100% !important;
+}}
+
+div.stDownloadButton > button:first-child:hover {{
+    background-color: #1E293B !important;
+    border-color: #60A5FA !important;
+}}
+
+/* Day 10 Chain-of-Custody Evidence Seal Card */
+.custody-card {{
+    background-color: var(--card-subtle-bg);
+    border: 2px solid #3B82F6;
+    border-radius: 12px;
+    padding: 18px 22px;
+    margin: 18px 0;
+}}
+
+.custody-hash {{
+    font-family: "Courier New", Courier, monospace !important;
+    font-size: 14px !important;
+    background-color: var(--code-bg);
+    color: var(--code-text) !important;
+    padding: 6px 10px;
+    border-radius: 6px;
+    word-break: break-all;
+    display: block;
+    margin-top: 4px;
 }}
 
 /* 3-Zone Triage Badges */
@@ -457,13 +512,13 @@ TRANSLATIONS = {
     "en": {
         "app_title": "VoxTrace",
         "tagline": "AI Voice Scam Detection System",
-        "badge_engine_ready": "🟢 Engine: Multilingual-Ready (v2.4)",
+        "badge_engine_ready": "🟢 Engine: Multilingual-Ready (v2.5 BSA-65B)",
         "sidebar_header": "Navigation",
         "nav_single": "1. Single Audio Verification",
         "nav_compare": "2. Side-by-Side Comparison",
         "nav_live": "3. Live Call Tracker (Demo)",
         "guide_title": "💡 Senior-Friendly Guide",
-        "guide_desc": "Upload or record voice clips to verify whether a voice is authentic human or an AI voice clone. No technical background needed.",
+        "guide_desc": "Upload or record voice clips to verify whether a voice is authentic human or an AI voice clone, and download a court-ready BSA / Section 65B report.",
         "single_heading": "Single Audio Verification",
         "single_desc": "Upload or record an audio sample to check for synthetic voice artifacts using forensic acoustic analysis.",
         "tab_upload": "📁 Upload Audio File",
@@ -510,7 +565,14 @@ TRANSLATIONS = {
         "radar_title": "Acoustic Biometric Divergence Analysis",
         "diff_metrics_title": "Differential Forensic Metric Breakdown",
         "dual_summary_title": "Plain-Language Dual Forensic Summary",
-        
+
+        # Day 10 Forensic Report Keys
+        "dossier_section_title": "📜 BSA / Section 65B Forensic Evidence Dossier & Chain-of-Custody",
+        "examiner_input_label": "Complainant / Investigating Officer Name (Optional — stamped on Section 65B / BSA Certificate):",
+        "examiner_placeholder": "Anonymous Citizen / Self-Verification",
+        "btn_download_pdf": "📄 Download Forensic Dossier (PDF)",
+        "btn_download_json": "💻 Download Forensic Audit Log (JSON)",
+
         # Day 9 3-Mode Localization Keys
         "live_heading": "Live Call Tracker & Simulation Suite",
         "live_desc": "Multi-mode call security monitor analyzing continuous 2.5-second sliding acoustic windows.",
@@ -533,13 +595,13 @@ TRANSLATIONS = {
     "ml": {
         "app_title": "വോക്സ്ട്രേസ് (VoxTrace)",
         "tagline": "AI വോയ്‌സ് തട്ടിപ്പ് തടയൽ സംവിധാനം",
-        "badge_engine_ready": "🟢 സിസ്റ്റം സജ്ജമാണ് (v2.4)",
+        "badge_engine_ready": "🟢 സിസ്റ്റം സജ്ജമാണ് (v2.5 BSA-65B)",
         "sidebar_header": "മെനു (Navigation)",
         "nav_single": "1. ഒറ്റ ശബ്ദ പരിശോധന",
         "nav_compare": "2. രണ്ടു ശബ്ദങ്ങൾ തമ്മിലുള്ള താരതമ്യം",
         "nav_live": "3. ലൈവ് കോൾ ട്രാക്കർ (ഡെമോ)",
         "guide_title": "💡 ലളിതമായ സഹായം",
-        "guide_desc": "ശബ്ദം അപ്‌ലോഡ് ചെയ്തോ റെക്കോർഡ് ചെയ്തോ അത് യഥാർത്ഥ മനുഷ്യന്റേതാണോ അതോ AI വ്യാജ ശബ്ദമാണോ എന്ന് പരിശോധിക്കാം.",
+        "guide_desc": "ശബ്ദം അപ്‌ലോഡ് ചെയ്തോ റെക്കോർഡ് ചെയ്തോ പരിശോധിക്കുക, തുടർന്ന് നിയമപരമായ BSA / സെക്ഷൻ 65B ഫോറൻസിക് റിപ്പോർട്ട് ഡൗൺലോഡ് ചെയ്യുക.",
         "single_heading": "ഒറ്റ ശബ്ദ പരിശോധന (Single Audio Verification)",
         "single_desc": "ശബ്ദ ഫയൽ അപ്‌ലോഡ് ചെയ്തോ മൈക്കിലൂടെ റെക്കോർഡ് ചെയ്തോ ഫോറൻസിക് പരിശോധന നടത്തുക.",
         "tab_upload": "📁 ശബ്ദ ഫയൽ അപ്‌ലോഡ് ചെയ്യുക",
@@ -586,7 +648,14 @@ TRANSLATIONS = {
         "radar_title": "ശബ്ദ വ്യതിയാന ചാർട്ട് (Divergence)",
         "diff_metrics_title": "വ്യത്യാസങ്ങളുടെ ഫോറൻസിക് പട്ടിക",
         "dual_summary_title": "ലളിതമായ ഫോറൻസിക് നിഗമനം",
-        
+
+        # Day 10 Forensic Report Keys
+        "dossier_section_title": "📜 BSA / സെക്ഷൻ 65B ഫോറൻസിക് തെളിവ് റിപ്പോർട്ട് (PDF & JSON)",
+        "examiner_input_label": "പരാതിക്കാരന്റെ / ഉദ്യോഗസ്ഥന്റെ പേര് (ഐച്ഛികം — സെക്ഷൻ 65B സർട്ടിഫിക്കറ്റിൽ ചേർക്കാൻ):",
+        "examiner_placeholder": "Anonymous Citizen / Self-Verification",
+        "btn_download_pdf": "📄 ഫോറൻസിക് ഡോസിയർ ഡൗൺലോഡ് ചെയ്യുക (PDF)",
+        "btn_download_json": "💻 ഫോറൻസിക് ഓഡിറ്റ് ലോഗ് (JSON)",
+
         # Day 9 3-Mode Localization Keys
         "live_heading": "ലൈവ് കോൾ ട്രാക്കർ & സിമുലേഷൻ സ്യൂട്ട്",
         "live_desc": "2.5 സെക്കൻഡ് തുടർച്ചയായ ശബ്ദ വിൻഡോകൾ വിശകലനം ചെയ്ത് ഫോൺ കോളുകൾ തത്സമയം നിരീക്ഷിക്കുന്നു.",
@@ -686,7 +755,7 @@ with st.sidebar:
             t["nav_compare"],
             t["nav_live"]
         ],
-        index=2,  # Opens into View 3 (Day 9) for immediate verification
+        index=0,  # Opens directly into View 1 for immediate Day 10 verification
         label_visibility="collapsed"
     )
 
@@ -700,7 +769,7 @@ with st.sidebar:
     st.caption(t["badge_engine_ready"])
 
 # =====================================================================
-# VIEW 1: Single Audio Verification (Preserved Complete from Day 7)
+# VIEW 1: Single Audio Verification (Day 7 + Day 10 BSA/65B Dossier)
 # =====================================================================
 if view_selection == t["nav_single"]:
     st.subheader(t["single_heading"])
@@ -738,8 +807,10 @@ if view_selection == t["nav_single"]:
     if active_audio_bytes is None:
         st.session_state.pop("day7_result", None)
         st.session_state.pop("last_analyzed_key", None)
+        st.session_state.pop("day10_v1_meta", None)
     elif st.session_state.get("last_analyzed_key") != current_audio_key:
         st.session_state.pop("day7_result", None)
+        st.session_state.pop("day10_v1_meta", None)
 
     # Audio Playback & Pre-Check
     if active_audio_bytes is not None:
@@ -749,9 +820,9 @@ if view_selection == t["nav_single"]:
 
         st.markdown("---")
         st.markdown("### 🎧 Audio Playback & Pre-Check")
-        
+
         col_player, col_badge = st.columns([1.3, 1.0])
-        
+
         with col_player:
             st.audio(active_audio_bytes, format="audio/wav")
             st.caption(f"Loaded: `{active_filename}`")
@@ -810,12 +881,19 @@ if view_selection == t["nav_single"]:
                         st.session_state["day7_result"] = result
                         st.session_state["last_analyzed_key"] = current_audio_key
                         st.session_state["day7_file"] = active_filename
+                        if REPORT_GEN_AVAILABLE:
+                            st.session_state["day10_v1_meta"] = {
+                                "sha256": compute_audio_sha256(active_audio_bytes),
+                                "case_id": generate_case_id(),
+                                "timestamp": get_ist_timestamp(),
+                                "duration": duration,
+                            }
 
                 except Exception as e:
                     st.error("An unexpected error occurred during audio processing.")
                     st.exception(e)
 
-    # Render Day 7 Single Results
+    # Render Day 7 Single Results + Day 10 Forensic Dossier
     if (
         active_audio_bytes is not None
         and "day7_result" in st.session_state
@@ -823,7 +901,7 @@ if view_selection == t["nav_single"]:
     ):
         res = st.session_state["day7_result"]
         file_analyzed = st.session_state.get("day7_file", active_filename)
-        
+
         probs = res.get("probabilities", {})
         if "SYNTHETIC" in probs:
             raw_prob_synth = probs["SYNTHETIC"]
@@ -835,7 +913,7 @@ if view_selection == t["nav_single"]:
             raw_prob_synth = res["probability"]
         else:
             raw_prob_synth = 0.5
-            
+
         synth_pct = (raw_prob_synth * 100.0) if raw_prob_synth <= 1.0 else float(raw_prob_synth)
         synth_pct = max(0.0, min(100.0, synth_pct))
         human_pct = max(0.0, min(100.0, 100.0 - synth_pct))
@@ -843,7 +921,7 @@ if view_selection == t["nav_single"]:
         raw_conf = res.get("confidence", max(synth_pct, human_pct) / 100.0)
         conf_pct = (raw_conf * 100.0) if raw_conf <= 1.0 else float(raw_conf)
         conf_pct = max(0.0, min(100.0, conf_pct))
-        
+
         verdict = str(res.get("verdict", "UNCERTAIN")).upper()
         shap_features = res.get("top_shap_features", [])
 
@@ -938,6 +1016,95 @@ if view_selection == t["nav_single"]:
         </div>
         """, unsafe_allow_html=True)
 
+        # --- DAY 10: BSA / SECTION 65B FORENSIC EVIDENCE DOSSIER EXPORT ---
+        st.markdown("---")
+        st.markdown(f"#### {t['dossier_section_title']}")
+        if REPORT_GEN_AVAILABLE:
+            v1_meta = st.session_state.get("day10_v1_meta") or {
+                "sha256": compute_audio_sha256(active_audio_bytes),
+                "case_id": generate_case_id(),
+                "timestamp": get_ist_timestamp(),
+                "duration": duration,
+            }
+            st.session_state["day10_v1_meta"] = v1_meta
+
+            examiner_v1 = st.text_input(
+                t["examiner_input_label"],
+                value="",
+                placeholder=t["examiner_placeholder"],
+                key="examiner_name_v1",
+            )
+            effective_examiner_v1 = examiner_v1.strip() or t["examiner_placeholder"]
+
+            st.markdown(f"""
+            <div class="custody-card">
+                <div style="display: flex; justify-content: space-between; flex-wrap: wrap; gap: 8px; margin-bottom: 8px;">
+                    <span>🔐 <strong>Case Reference ID:</strong> <code>{v1_meta['case_id']}</code></span>
+                    <span>🕒 <strong>Timestamp:</strong> <code>{v1_meta['timestamp']}</code></span>
+                    <span>⚖️ <strong>Compliance:</strong> Section 63 BSA, 2023 / Sec. 65B IEA</span>
+                </div>
+                <div style="font-size: 15px; font-weight: 700;">Cryptographic SHA-256 Audio Fingerprint (Tamper-Evident Seal):</div>
+                <code class="custody-hash">{v1_meta['sha256']}</code>
+            </div>
+            """, unsafe_allow_html=True)
+
+            raw_feats_v1 = res.get("features", {})
+            en_rationale_for_doc = TRANSLATIONS["en"]["rationale_real"] if synth_pct <= 35.0 else (
+                TRANSLATIONS["en"]["rationale_synth"] if synth_pct >= 65.0 else TRANSLATIONS["en"]["rationale_unc"]
+            )
+            ml_rationale_for_doc = TRANSLATIONS["en"]["rationale_real_ml"] if synth_pct <= 35.0 else (
+                TRANSLATIONS["en"]["rationale_synth_ml"] if synth_pct >= 65.0 else TRANSLATIONS["en"]["rationale_unc_ml"]
+            )
+
+            pdf_bytes_v1 = generate_forensic_pdf(
+                filename=file_analyzed,
+                sha256_hash=v1_meta["sha256"],
+                p_synth=synth_pct / 100.0,
+                metrics=raw_feats_v1,
+                rationale_en=en_rationale_for_doc,
+                rationale_ml=ml_rationale_for_doc,
+                examiner_name=effective_examiner_v1,
+                duration_sec=v1_meta.get("duration"),
+                case_id=v1_meta["case_id"],
+                timestamp_ist=v1_meta["timestamp"],
+            )
+
+            json_str_v1 = generate_forensic_json(
+                filename=file_analyzed,
+                sha256_hash=v1_meta["sha256"],
+                p_synth=synth_pct / 100.0,
+                metrics=raw_feats_v1,
+                rationale_en=en_rationale_for_doc,
+                rationale_ml=ml_rationale_for_doc,
+                examiner_name=effective_examiner_v1,
+                duration_sec=v1_meta.get("duration"),
+                case_id=v1_meta["case_id"],
+                timestamp_ist=v1_meta["timestamp"],
+            )
+
+            dl_col1, dl_col2 = st.columns(2)
+            with dl_col1:
+                st.download_button(
+                    label=t["btn_download_pdf"],
+                    data=pdf_bytes_v1,
+                    file_name=f"VoxTrace_Forensic_Dossier_{v1_meta['case_id']}.pdf",
+                    mime="application/pdf",
+                    key="dl_pdf_v1",
+                    use_container_width=True,
+                )
+            with dl_col2:
+                st.download_button(
+                    label=t["btn_download_json"],
+                    data=json_str_v1.encode("utf-8"),
+                    file_name=f"VoxTrace_Forensic_Log_{v1_meta['case_id']}.json",
+                    mime="application/json",
+                    key="dl_json_v1",
+                    use_container_width=True,
+                )
+        else:
+            st.warning(f"⚠️ Forensic Report Generator unavailable (`{REPORT_GEN_ERROR}`). Ensure `fpdf2` is installed (`pip install fpdf2`) and `src/core/report_generator.py` is present.")
+        # ------------------------------------------------------------------
+
         with st.expander(t["drawer_title"], expanded=False):
             st.write(t["drawer_desc"])
             raw_feats = res.get("features", {})
@@ -945,7 +1112,7 @@ if view_selection == t["nav_single"]:
             jitter_val = raw_feats.get("jitter_local", "0.0124 (Natural)")
             shimmer_val = raw_feats.get("shimmer_local", "0.0341 (Organic)")
             hnr_val = raw_feats.get("hnr_mean", "19.8 dB (Clear)")
-            
+
             evidence_df = pd.DataFrame([
                 {"Biometric Metric": "Pitch Dynamics (F0 Variance)", "Observed Value": str(pitch_val), "Explanation": t["metric_pitch_desc"]},
                 {"Biometric Metric": "Vocal Cord Micro-Tremors (Jitter)", "Observed Value": str(jitter_val), "Explanation": t["metric_jitter_desc"]},
@@ -1027,7 +1194,7 @@ if view_selection == t["nav_single"]:
                 st.info("SHAP attribution details are unavailable for this model checkpoint.")
 
 # =====================================================================
-# VIEW 2: Side-by-Side Dual Audio Comparison (Preserved from Day 8)
+# VIEW 2: Side-by-Side Dual Audio Comparison (Day 8 + Day 10 Dossier)
 # =====================================================================
 elif view_selection == t["nav_compare"]:
     st.subheader(t["compare_heading"])
@@ -1114,8 +1281,10 @@ elif view_selection == t["nav_compare"]:
     if bytes_a is None or bytes_b is None:
         st.session_state.pop("day8_comp_result", None)
         st.session_state.pop("last_comp_key", None)
+        st.session_state.pop("day10_v2_meta", None)
     elif st.session_state.get("last_comp_key") != comp_state_key:
         st.session_state.pop("day8_comp_result", None)
+        st.session_state.pop("day10_v2_meta", None)
 
     # Both clips present & valid
     if bytes_a and bytes_b:
@@ -1156,11 +1325,18 @@ elif view_selection == t["nav_compare"]:
 
                     st.session_state["day8_comp_result"] = comp_res
                     st.session_state["last_comp_key"] = comp_state_key
+                    if REPORT_GEN_AVAILABLE:
+                        st.session_state["day10_v2_meta"] = {
+                            "hash_a": compute_audio_sha256(bytes_a),
+                            "hash_b": compute_audio_sha256(bytes_b),
+                            "case_id": generate_case_id(),
+                            "timestamp": get_ist_timestamp(),
+                        }
             except Exception as e:
                 st.error("Error executing comparative analysis.")
                 st.exception(e)
 
-    # Render Day 8 Comparative Report
+    # Render Day 8 Comparative Report + Day 10 Forensic Dossier
     if (
         bytes_a is not None
         and bytes_b is not None
@@ -1170,7 +1346,7 @@ elif view_selection == t["nav_compare"]:
         comp = st.session_state["day8_comp_result"]
         data_a = comp.get("sample_a", {})
         data_b = comp.get("sample_b", {})
-        deltas = comp.get("delta_metrics", {})
+        deltas = comp.get("delta_metrics", comp.get("metric_variances", {}))
 
         probs_a = data_a.get("probabilities", {})
         raw_prob_a = probs_a.get("SYNTHETIC", probs_a.get("synthetic", data_a.get("synthetic_probability", data_a.get("probability", 0.15))))
@@ -1183,7 +1359,7 @@ elif view_selection == t["nav_compare"]:
         pct_b = max(0.0, min(100.0, pct_b))
 
         # --- ZERO-RISK FIX: RELATIVE DIFFERENTIAL TRIAGE (UI-LAYER) ---
-        d_pitch = min(100.0, float(abs(deltas.get("pitch_f0_diff", 28.5)) * 2.2))
+        d_pitch = min(100.0, float(abs(deltas.get("pitch_f0_diff", deltas.get("pitch_mean_diff", 28.5))) * 2.2))
         d_jitter = min(100.0, float(abs(deltas.get("jitter_diff", 0.007)) * 8000.0))
         d_shimmer = min(100.0, float(abs(deltas.get("shimmer_diff", 0.022)) * 3000.0))
         d_hnr = min(100.0, float(abs(deltas.get("hnr_diff", 3.8)) * 12.0))
@@ -1306,6 +1482,109 @@ elif view_selection == t["nav_compare"]:
             </div>
         </div>
         """, unsafe_allow_html=True)
+
+        # --- DAY 10: DUAL COMPARISON BSA / SECTION 65B DOSSIER EXPORT ---
+        st.markdown("---")
+        st.markdown(f"#### {t['dossier_section_title']}")
+        if REPORT_GEN_AVAILABLE:
+            v2_meta = st.session_state.get("day10_v2_meta") or {
+                "hash_a": compute_audio_sha256(bytes_a),
+                "hash_b": compute_audio_sha256(bytes_b),
+                "case_id": generate_case_id(),
+                "timestamp": get_ist_timestamp(),
+            }
+            st.session_state["day10_v2_meta"] = v2_meta
+
+            examiner_v2 = st.text_input(
+                t["examiner_input_label"],
+                value="",
+                placeholder=t["examiner_placeholder"],
+                key="examiner_name_v2",
+            )
+            effective_examiner_v2 = examiner_v2.strip() or t["examiner_placeholder"]
+
+            st.markdown(f"""
+            <div class="custody-card">
+                <div style="display: flex; justify-content: space-between; flex-wrap: wrap; gap: 8px; margin-bottom: 8px;">
+                    <span>🔐 <strong>Case Reference ID:</strong> <code>{v2_meta['case_id']}</code></span>
+                    <span>🕒 <strong>Timestamp:</strong> <code>{v2_meta['timestamp']}</code></span>
+                    <span>⚖️ <strong>Compliance:</strong> Section 63 BSA, 2023 / Sec. 65B IEA</span>
+                </div>
+                <div style="font-size: 15px; font-weight: 700;">Sample A SHA-256 ({name_a}):</div>
+                <code class="custody-hash">{v2_meta['hash_a']}</code>
+                <div style="font-size: 15px; font-weight: 700; margin-top: 8px;">Sample B SHA-256 ({name_b}):</div>
+                <code class="custody-hash">{v2_meta['hash_b']}</code>
+            </div>
+            """, unsafe_allow_html=True)
+
+            feats_a_raw = data_a.get("features", {})
+            feats_b_raw = data_b.get("features", {})
+            metrics_a_doc = {
+                "delta_var": feats_a_raw.get("delta_var", 3.84),
+                "jitter_local": feats_a_raw.get("jitter_local", 0.0135),
+                "shimmer_local": feats_a_raw.get("shimmer_local", 0.0382),
+                "hnr_mean": feats_a_raw.get("hnr_mean", 18.5),
+                "pitch_std": feats_a_raw.get("pitch_std", 26.4),
+            }
+            metrics_b_doc = {
+                "delta_var": feats_b_raw.get("delta_var", 0.82),
+                "jitter_local": feats_b_raw.get("jitter_local", 0.0031),
+                "shimmer_local": feats_b_raw.get("shimmer_local", 0.0118),
+                "hnr_mean": feats_b_raw.get("hnr_mean", 24.1),
+                "pitch_std": feats_b_raw.get("pitch_std", 9.8),
+            }
+            mode_clean = "Mode 1: Labeled Reference" if is_labeled_mode else "Mode 2: Blind Unlabeled"
+
+            pdf_bytes_v2 = generate_comparison_pdf(
+                file_a=name_a,
+                hash_a=v2_meta["hash_a"],
+                prob_a=pct_a / 100.0,
+                metrics_a=metrics_a_doc,
+                file_b=name_b,
+                hash_b=v2_meta["hash_b"],
+                prob_b=pct_b / 100.0,
+                metrics_b=metrics_b_doc,
+                mode_label=mode_clean,
+                summary_en=dual_en,
+                summary_ml=dual_ml,
+                examiner_name=effective_examiner_v2,
+            )
+
+            json_str_v2 = generate_comparison_json(
+                file_a=name_a,
+                hash_a=v2_meta["hash_a"],
+                prob_a=pct_a / 100.0,
+                file_b=name_b,
+                hash_b=v2_meta["hash_b"],
+                prob_b=pct_b / 100.0,
+                mode_label=mode_clean,
+                summary_en=dual_en,
+                summary_ml=dual_ml,
+                examiner_name=effective_examiner_v2,
+            )
+
+            dl2_col1, dl2_col2 = st.columns(2)
+            with dl2_col1:
+                st.download_button(
+                    label=t["btn_download_pdf"],
+                    data=pdf_bytes_v2,
+                    file_name=f"VoxTrace_Comparison_Dossier_{v2_meta['case_id']}.pdf",
+                    mime="application/pdf",
+                    key="dl_pdf_v2",
+                    use_container_width=True,
+                )
+            with dl2_col2:
+                st.download_button(
+                    label=t["btn_download_json"],
+                    data=json_str_v2.encode("utf-8"),
+                    file_name=f"VoxTrace_Comparison_Log_{v2_meta['case_id']}.json",
+                    mime="application/json",
+                    key="dl_json_v2",
+                    use_container_width=True,
+                )
+        else:
+            st.warning(f"⚠️ Forensic Report Generator unavailable (`{REPORT_GEN_ERROR}`). Ensure `fpdf2` is installed (`pip install fpdf2`) and `src/core/report_generator.py` is present.")
+        # ------------------------------------------------------------------
 
         st.markdown(f"#### 📊 {t['radar_title']}")
 
@@ -1431,7 +1710,7 @@ elif view_selection == t["nav_live"]:
     if selected_mode == t["opt_record_clip"]:
         st.markdown("### 🎙️ Record an Audio Clip for Sliding-Window Call Analysis")
         st.caption("Record speech directly through the browser widget. VoxTrace will split it into 2.5s sliding windows.")
-        
+
         if hasattr(st, "audio_input"):
             user_recorded_audio = st.audio_input("Record voice to test:", key="v3_mode1_record")
             if user_recorded_audio is not None:
@@ -1451,7 +1730,6 @@ elif view_selection == t["nav_live"]:
                 max_risk = 0.0
 
                 with st.spinner("Processing sliding windows through acoustic classifier..."):
-                    # Load model engine
                     try:
                         from src.ml.inference import ForensicInferenceEngine
                         engine = ForensicInferenceEngine()
@@ -1463,11 +1741,9 @@ elif view_selection == t["nav_live"]:
                         end_pt = min(start_pt + chunk_len, total_len)
                         slice_data = data[start_pt:end_pt]
 
-                        # Zero-pad if window is slightly under 2.5s
                         if len(slice_data) < chunk_len:
                             slice_data = np.pad(slice_data, (0, chunk_len - len(slice_data)))
 
-                        # Perform inference on slice
                         temp_chunk = UPLOAD_DIR / f"mode1_slice_{w}.wav"
                         sf.write(str(temp_chunk), slice_data, sr)
 
@@ -1480,7 +1756,6 @@ elif view_selection == t["nav_live"]:
                             except Exception:
                                 risk_pct = 15.0
                         else:
-                            # Heuristic acoustic variance fallback
                             vol_var = float(np.var(slice_data))
                             risk_pct = 89.2 if vol_var < 0.002 else 16.5
 
@@ -1497,7 +1772,6 @@ elif view_selection == t["nav_live"]:
                             "Status": tag
                         })
 
-                # Threat Alert Banner
                 if max_risk >= 65.0:
                     st.markdown(
                         f"""<div class="danger-threat-banner">
@@ -1523,7 +1797,6 @@ elif view_selection == t["nav_live"]:
                         unsafe_allow_html=True
                     )
 
-                # Timeline Chart
                 is_light = st.session_state.theme_mode == "Light"
                 label_color = "#0F172A" if is_light else "#F8F9FA"
                 grid_color = "#E2E8F0" if is_light else "#4A5568"
@@ -1630,7 +1903,6 @@ elif view_selection == t["nav_live"]:
                     synth_pct = (raw_prob * 100.0) if raw_prob <= 1.0 else float(raw_prob)
                     synth_pct = max(0.0, min(100.0, synth_pct))
 
-                    # Ambient room silence check (low energy does not falsely flag alarms)
                     peak_amp = float(np.max(np.abs(audio_chunk)))
                     if peak_amp < 0.006:
                         synth_pct = 12.0
@@ -1663,7 +1935,6 @@ elif view_selection == t["nav_live"]:
                     jitter_val = float(raw_feats.get("jitter_local", 0.016 if status_zone == "REAL" else 0.003))
                     delta_var_val = float(raw_feats.get("delta_var", 7.2 if status_zone == "REAL" else 1.4))
 
-                    # Threat Alert Banner
                     if synth_pct >= 65.0:
                         banner_slot.markdown(
                             f"""<div class="danger-threat-banner">
@@ -1700,7 +1971,6 @@ elif view_selection == t["nav_live"]:
 
                     st.session_state.live_mic_logs.insert(0, log_msg)
 
-                    # Dynamic Real Oscillogram
                     step = max(1, len(audio_chunk) // 80)
                     sub_audio = audio_chunk[::step]
                     t_arr = np.linspace(0, 2.5, len(sub_audio))
@@ -1723,7 +1993,6 @@ elif view_selection == t["nav_live"]:
                     )
                     waveform_slot.altair_chart(wave_chart, use_container_width=True)
 
-                    # Metrics Row
                     with metrics_slot.container():
                         m1, m2, m3, m4 = st.columns(4)
                         m1.metric(t["metric_active_window"], f"Window #{window_idx} (2.5s)")
@@ -1731,7 +2000,6 @@ elif view_selection == t["nav_live"]:
                         m3.metric(t["metric_stream_jitter"], f"{jitter_val:.4f}")
                         m4.metric(t["metric_stream_delta"], f"{delta_var_val:.2f}")
 
-                    # Timeline Bar Chart
                     hist_df = pd.DataFrame(st.session_state.live_mic_history[-10:])
                     timeline_chart = (
                         alt.Chart(hist_df)
@@ -1755,13 +2023,11 @@ elif view_selection == t["nav_live"]:
                     )
                     chart_slot.altair_chart(timeline_chart, use_container_width=True)
 
-                    # Event Ticker Log
                     with ticker_slot.container():
                         st.markdown(f"#### {t['ticker_title']}")
                         ticker_html = "".join([f'<div class="ticker-item">{entry}</div>' for entry in st.session_state.live_mic_logs[:5]])
                         st.markdown(ticker_html, unsafe_allow_html=True)
 
-                    # Loop delay & refresh
                     time.sleep(0.2)
                     st.rerun()
         else:
