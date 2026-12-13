@@ -1,0 +1,314 @@
+"""
+VoxTrace Dual & Single Audio Forensic Inference Engine
+Location: src/ml/inference.py
+Architecture: Language-Routed Forensic Mixture-of-Experts (English 80k + Malayalam Expert)
+Capabilities: Single-clip 3-Zone Triage, SHAP Explainability, and Side-by-Side Dual Analysis (Delta-SHAP & Metric Variances)
+"""
+
+import os
+import sys
+import joblib
+import numpy as np
+import pandas as pd
+from pathlib import Path
+
+# Ensure project root is present in sys.path
+ROOT_DIR = Path(__file__).resolve().parent.parent.parent
+if str(ROOT_DIR) not in sys.path:
+    sys.path.insert(0, str(ROOT_DIR))
+
+from src.core.config import (
+    MODEL_PATH,
+    BACKUP_MODEL_PATH,
+    FEATURE_COLUMNS,
+    DEFAULT_DECISION_THRESHOLD,
+    TRIAGE_THRESHOLDS,
+)
+
+MALAYALAM_MODEL_PATH = Path(MODEL_PATH).parent / "forensic_model_malayalam.joblib"
+
+
+class ForensicInferenceEngine:
+    def __init__(self, model_path: str = None):
+        """
+        Initializes the inference engine, routing English audios to the 80k baseline model
+        and Malayalam audios to the dedicated Malayalam expert model.
+        """
+        # 1. Resolve English Model Path (80k English Dataset)
+        self.english_model_path = self._resolve_path(
+            str(BACKUP_MODEL_PATH) if Path(str(BACKUP_MODEL_PATH)).exists() else (model_path or str(MODEL_PATH)),
+            [
+                Path(BACKUP_MODEL_PATH),
+                ROOT_DIR / "src" / "ml" / "models" / "forensic_model_v1_english_backup.joblib",
+                ROOT_DIR / "models" / "forensic_model_v1_english_backup.joblib",
+                ROOT_DIR / "src" / "ml" / "models" / "forensic_model.joblib",
+                ROOT_DIR / "models" / "forensic_model.joblib",
+                Path(MODEL_PATH),
+            ]
+        )
+
+        # 2. Resolve Malayalam Expert Model Path
+        self.malayalam_model_path = self._resolve_path(
+            str(MALAYALAM_MODEL_PATH) if MALAYALAM_MODEL_PATH.exists() else None,
+            [
+                MALAYALAM_MODEL_PATH,
+                ROOT_DIR / "src" / "ml" / "models" / "forensic_model_malayalam.joblib",
+                ROOT_DIR / "models" / "forensic_model_malayalam.joblib",
+                ROOT_DIR / "src" / "ml" / "models" / "forensic_model_multilingual.joblib",
+                ROOT_DIR / "models" / "forensic_model_multilingual.joblib",
+                Path(self.english_model_path),
+            ]
+        )
+
+        # Load packages safely into memory
+        self.pkg_english = self._load_package(self.english_model_path)
+        self.pkg_malayalam = self._load_package(self.malayalam_model_path)
+
+    def _resolve_path(self, preferred_path: str, candidate_paths: list) -> str:
+        """Finds the first existing candidate model path safely."""
+        if preferred_path and Path(preferred_path).exists():
+            return str(preferred_path)
+        for p in candidate_paths:
+            if p and Path(p).exists():
+                return str(p)
+        return str(candidate_paths[0]) if candidate_paths else str(MODEL_PATH)
+
+    def _load_package(self, path_str: str) -> dict:
+        """Loads a model package dictionary or wraps a raw model cleanly."""
+        if not path_str or not Path(path_str).exists():
+            return {}
+        try:
+            artifact = joblib.load(path_str)
+            if isinstance(artifact, dict) and "model" in artifact:
+                return artifact
+            return {
+                "model": artifact,
+                "feature_columns": FEATURE_COLUMNS,
+                "classes": getattr(artifact, "classes_", [0, 1])
+            }
+        except Exception as e:
+            print(f"[-] Warning: Failed to load {path_str}: {e}")
+            return {}
+
+    def predict_features(self, features: dict, language: str = "english") -> dict:
+        """
+        Runs scaled inference, evaluates Dynamic 3-Zone Triage, and computes SHAP feature contributions.
+        Routes to the 80k English model or the dedicated Malayalam expert model.
+        """
+        # Language-Routed Expert Selection
+        if language.lower() == "malayalam" and self.pkg_malayalam:
+            pkg = self.pkg_malayalam
+            active_lang = "Malayalam Expert"
+        else:
+            pkg = self.pkg_english if self.pkg_english else self.pkg_malayalam
+            active_lang = "English Baseline (80k)"
+
+        if not pkg or "model" not in pkg:
+            raise FileNotFoundError("No valid trained model package available for inference.")
+
+        model = pkg["model"]
+        scaler = pkg.get("scaler", None)
+        explainer = pkg.get("explainer", None)
+        expected_features = pkg.get("feature_columns", FEATURE_COLUMNS)
+        classes = pkg.get("classes", getattr(model, "classes_", [0, 1]))
+
+        # Sanitize values to standard float representations
+        sanitized_features = {}
+        for col in expected_features:
+            val = features.get(col, 0.0) if features else 0.0
+            try:
+                sanitized_features[col] = float(np.asarray(val).item())
+            except Exception:
+                sanitized_features[col] = 0.0
+
+        # Construct single-row DataFrame with strict column alignment
+        df_raw = pd.DataFrame([sanitized_features], columns=expected_features)
+
+        # Apply StandardScaler transformation if fitted during training
+        if scaler is not None:
+            X_scaled = scaler.transform(df_raw)
+            df_scaled = pd.DataFrame(X_scaled, columns=expected_features)
+        else:
+            X_scaled = df_raw.values
+            df_scaled = df_raw
+
+        # Predict class probabilities
+        probabilities = model.predict_proba(X_scaled)[0]
+
+        # Dynamic index resolution (Index 1 = SYNTHETIC, Index 0 = REAL)
+        classes_list = list(classes)
+        if 1 in classes_list and 0 in classes_list:
+            synth_idx = classes_list.index(1)
+            real_idx = classes_list.index(0)
+            synthetic_prob = float(probabilities[synth_idx])
+            real_prob = float(probabilities[real_idx])
+        else:
+            real_prob = float(probabilities[0])
+            synthetic_prob = float(probabilities[1])
+
+        # Dynamic 3-Zone Forensic Triage Integration
+        synth_lower = 0.55  # Catches modern neural TTS (ElevenLabs, Meta MMS)
+        real_upper = 0.35
+
+        if synthetic_prob >= synth_lower:
+            verdict = "SYNTHETIC"
+            confidence = synthetic_prob * 100.0
+            confidence_band = "HIGH"
+            triage_zone = "RED"
+        elif synthetic_prob <= real_upper:
+            verdict = "REAL"
+            confidence = real_prob * 100.0
+            confidence_band = "HIGH"
+            triage_zone = "GREEN"
+        else:
+            verdict = "UNCERTAIN / REQUIRES REVIEW"
+            confidence = max(synthetic_prob, real_prob) * 100.0
+            confidence_band = "LOW"
+            triage_zone = "YELLOW"
+
+        # Calculate SHAP Explanations and vector array
+        top_features = []
+        raw_shap_vector = np.zeros(len(expected_features))
+
+        try:
+            if explainer is not None:
+                shap_res = explainer(df_scaled)
+                vals = shap_res.values
+                if len(vals.shape) == 3:
+                    raw_shap_vector = vals[0, :, 1]
+                elif len(vals.shape) == 2:
+                    raw_shap_vector = vals[0]
+                else:
+                    raw_shap_vector = vals
+
+                top_indices = np.argsort(np.abs(raw_shap_vector))[::-1][:6]
+                for idx in top_indices:
+                    feat_name = expected_features[idx]
+                    top_features.append({
+                        "feature": feat_name,
+                        "impact": float(raw_shap_vector[idx]),
+                        "abs_impact": float(abs(raw_shap_vector[idx])),
+                        "feature_value": float(sanitized_features[feat_name]),
+                    })
+            elif hasattr(model, "feature_importances_"):
+                importances = model.feature_importances_
+                raw_shap_vector = np.array(importances, dtype=float)
+                top_indices = np.argsort(importances)[::-1][:6]
+                for idx in top_indices:
+                    feat_name = expected_features[idx]
+                    top_features.append({
+                        "feature": feat_name,
+                        "impact": float(importances[idx]),
+                        "abs_impact": float(importances[idx]),
+                        "feature_value": float(sanitized_features[feat_name]),
+                    })
+        except Exception:
+            top_features = []
+
+        return {
+            "verdict": verdict,
+            "label": verdict,
+            "confidence": round(confidence, 2),
+            "confidence_band": confidence_band,
+            "triage_zone": triage_zone,
+            "synthetic_probability": round(synthetic_prob, 4),
+            "probabilities": {
+                "REAL": round(real_prob, 4),
+                "SYNTHETIC": round(synthetic_prob, 4),
+            },
+            "threshold_used": f"Triage (0.35 / {synth_lower:.2f}) | {active_lang}",
+            "top_shap_features": top_features,
+            "raw_shap_vector": raw_shap_vector,
+            "features": sanitized_features,
+            "delta_var": sanitized_features.get("delta_var", 0.0),
+        }
+
+    def predict(self, audio_path: str, language: str = "english") -> dict:
+        """
+        Extracts features from an audio path and runs language-routed inference.
+        Used for single audio drag-and-drop verification.
+        """
+        try:
+            from src.ml.extractor import ForensicExtractor
+            extractor = ForensicExtractor()
+            features = extractor.compute_features(audio_path)
+            if features is None:
+                features = {col: 0.0 for col in FEATURE_COLUMNS}
+        except Exception:
+            features = {col: 0.0 for col in FEATURE_COLUMNS}
+
+        return self.predict_features(features, language=language)
+
+    def compare_audios(self, file_a: str, file_b: str, language: str = "english") -> dict:
+        """
+        Day 4 Dual-Audio Pipeline:
+        Compares two audio files side-by-side, predicts individual verdicts,
+        calculates delta-SHAP feature divergence, computes acoustic biometric metric variances,
+        and assigns identity tags (Real vs. Clone).
+        """
+        res_a = self.predict(file_a, language=language)
+        res_b = self.predict(file_b, language=language)
+
+        prob_a = res_a["synthetic_probability"]
+        prob_b = res_b["synthetic_probability"]
+
+        # 1. Identity Tag Assignment (Real vs. Clone)
+        if prob_a < prob_b:
+            tag_a = "Real"
+            tag_b = "Clone"
+        elif prob_b < prob_a:
+            tag_a = "Clone"
+            tag_b = "Real"
+        else:
+            tag_a = "Ambiguous"
+            tag_b = "Ambiguous"
+
+        # 2. Delta-SHAP Acoustic Divergence
+        vec_a = np.array(res_a["raw_shap_vector"])
+        vec_b = np.array(res_b["raw_shap_vector"])
+        delta_shap = np.abs(vec_a - vec_b)
+
+        expected_features = list(res_a["features"].keys())
+        top_indices = np.argsort(delta_shap)[::-1][:6]
+        delta_shap_top = {
+            expected_features[i]: round(float(delta_shap[i]), 4)
+            for i in top_indices if i < len(expected_features)
+        }
+
+        # 3. Biometric & Forensic Metric Variances
+        f_a = res_a["features"]
+        f_b = res_b["features"]
+
+        metric_variances = {
+            "pitch_mean_diff": round(abs(f_a.get("pitch_mean", 0.0) - f_b.get("pitch_mean", 0.0)), 2),
+            "delta_var_diff": round(abs(f_a.get("delta_var", 0.0) - f_b.get("delta_var", 0.0)), 6),
+            "jitter_diff": round(abs(f_a.get("jitter_local", 0.0) - f_b.get("jitter_local", 0.0)), 6),
+            "shimmer_diff": round(abs(f_a.get("shimmer_local", 0.0) - f_b.get("shimmer_local", 0.0)), 6),
+            "hnr_diff": round(abs(f_a.get("hnr_mean", 0.0) - f_b.get("hnr_mean", 0.0)), 2),
+        }
+
+        return {
+            "sample_a": {
+                "file_path": str(file_a),
+                "verdict": res_a["verdict"],
+                "confidence": res_a["confidence"],
+                "synthetic_probability": prob_a,
+                "identity_tag": tag_a,
+                "probabilities": res_a["probabilities"],
+            },
+            "sample_b": {
+                "file_path": str(file_b),
+                "verdict": res_b["verdict"],
+                "confidence": res_b["confidence"],
+                "synthetic_probability": prob_b,
+                "identity_tag": tag_b,
+                "probabilities": res_b["probabilities"],
+            },
+            "delta_shap_top": delta_shap_top,
+            "metric_variances": metric_variances,
+        }
+
+
+# Global aliases to prevent import breakages across existing scripts
+VoxTraceInference = ForensicInferenceEngine
+InferenceEngine = ForensicInferenceEngine

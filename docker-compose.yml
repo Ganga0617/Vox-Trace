@@ -1,0 +1,46 @@
+version: '3.8'
+
+services:
+  # Phase 1: Streamlit UI
+  ui:
+    build:
+      context: .
+      dockerfile: infrastructure/docker/Dockerfile.ui
+    ports:
+      - "8501:8501"
+    volumes:
+      - ./src:/app/src
+      - ./uploads:/app/uploads
+    environment:
+      - PYTHONUNBUFFERED=1
+    depends_on:
+      - db
+
+  # Phase 2+: FastAPI Backend
+  api:
+    build:
+      context: .
+      dockerfile: infrastructure/docker/Dockerfile.api
+    ports:
+      - "8000:8000"
+    volumes:
+      - ./src:/app/src
+    environment:
+      - DATABASE_URL=postgresql://voxtrace:voxtrace@db:5432/voxtrace
+    depends_on:
+      - db
+
+  # PostgreSQL Database
+  db:
+    image: postgres:14
+    ports:
+      - "5432:5432"
+    environment:
+      - POSTGRES_USER=voxtrace
+      - POSTGRES_PASSWORD=voxtrace
+      - POSTGRES_DB=voxtrace
+    volumes:
+      - postgres_data:/var/lib/postgresql/data
+
+volumes:
+  postgres_data:

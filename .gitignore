@@ -1,7 +1,49 @@
-data/
+# Python
 __pycache__/
+*.py[cod]
+*$py.class
+*.so
+.Python
+build/
+dist/
+*.egg-info/
+
+# Virtual environments
 .venv/
+venv/
+env/
+ENV/
+
+# IDE & OS
+.vscode/
 .idea/
-temp_upload.wav
-*.mp3
+*.swp
+*.swo
+.DS_Store
+Thumbs.db
+
+# Environment & Secrets
+.env
+.env.local
+
+# Runtime Data & Uploads (keep folders, ignore content)
+uploads/*
+!uploads/.gitkeep
+logs/*
+!logs/.gitkeep
+database/*.db
+
+# Large Datasets & Extracted Feature Caches (exceed GitHub size limits)
+data/*.csv
+data/*.parquet
+extracted_features*.csv
+VoxTrace_Dataset*/
 *.wav
+*.mp3
+*.flac
+*.m4a
+temp_*.wav
+*.tmp
+
+# Optional: Ignore duplicate model backups while keeping active .joblib models
+*backup*.joblib
