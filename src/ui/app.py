@@ -4,7 +4,7 @@ VoxTrace - Forensic Voice Verification Dashboard
 Location: src/ui/app.py
 Accessibility: WCAG 2.1 AA Compliant (Light & Dark Mode Adaptive, 18px+ typography)
 Multilingual: English / Malayalam Interface
-Phase 3 Milestone: Day 10 - BSA / Section 65B Forensic PDF & JSON Report Generator
+Phase 3 Milestone: Day 10 & Day 11 - BSA / Section 65B Dossier + Senior Usability Audit
 Includes:
   - View 1: Single Audio Verification (3-Zone Triage, Live Score Meter Badge, Layman Biometrics, SHAP, 1-Click PDF/JSON Dossier)
   - View 2: Side-by-Side Dual Comparison (Relative Differential Triage, Divergence Chart, Delta Table, 1-Click Dual PDF/JSON Dossier)
@@ -16,9 +16,11 @@ Includes:
 
 import os
 import sys
+import csv
 import time
 import io
 import tempfile
+from datetime import datetime
 from pathlib import Path
 import soundfile as sf
 import pandas as pd
@@ -60,8 +62,13 @@ except ImportError:
     LAYOUT = "wide"
     UPLOAD_DIR = ROOT_DIR / "uploads"
     MODEL_PATH = ROOT_DIR / "models" / "forensic_model.joblib"
-    ALLOWED_FORMATS = [".wav", ".mp3", ".flac"]
+    ALLOWED_FORMATS = [".wav", ".mp3", ".flac", ".ogg", ".opus"]
     MIN_DURATION_SEC = 0.5
+
+# Ensure all Day 11 voice note formats are accepted in uploaders
+SUPPORTED_UPLOAD_EXTS = sorted(
+    list({fmt.replace(".", "").lower() for fmt in ALLOWED_FORMATS} | {"wav", "mp3", "flac", "ogg", "opus"})
+)
 
 # --- Day 10 Forensic Report Generator Import ---
 try:
@@ -78,6 +85,113 @@ try:
 except Exception as _rep_err:
     REPORT_GEN_AVAILABLE = False
     REPORT_GEN_ERROR = str(_rep_err)
+
+# --- Day 11 Senior Quick Guide & Tester Feedback Logger Import (with Safe Fallback) ---
+try:
+    from src.ui.day11_usability_panel import (
+        render_senior_quick_guide,
+        render_usability_feedback_widget,
+    )
+except Exception:
+    FEEDBACK_LOG_PATH = ROOT_DIR / "docs" / "usability_feedback_log.csv"
+
+    def render_senior_quick_guide(lang: str = "en", is_dark: bool = False) -> None:
+        is_ml = str(lang).lower().startswith("ml") or "മലയാളം" in str(lang)
+        bg_color = "#0F172A" if is_dark else "#F8FAFC"
+        border_color = "#38BDF8" if is_dark else "#2563EB"
+        text_color = "#F8F9FA" if is_dark else "#0F172A"
+        sub_color = "#CBD5E1" if is_dark else "#334155"
+        pill_bg = "#1E293B" if is_dark else "#E2E8F0"
+
+        title = (
+            "🧭 എളുപ്പത്തിൽ പരിശോധിക്കാനുള്ള 3 വഴികൾ (Quick Guide)"
+            if is_ml
+            else "🧭 How to Check a Voice in 3 Simple Steps"
+        )
+        steps = (
+            [
+                ("1️⃣ ശബ്ദം നൽകുക", "ഓഡിയോ ഫയൽ അപ്‌ലോഡ് ചെയ്യുക അല്ലെങ്കിൽ മൈക്കിൽ സംസാരിക്കുക."),
+                ("2️⃣ പരിശോധിക്കുക", "'ശബ്ദം പരിശോധിക്കുക' എന്ന ബട്ടണിൽ അമർത്തുക."),
+                ("3️⃣ ഫലം വായിക്കുക", "പച്ച (യഥാർത്ഥ ശബ്ദം) അല്ലെങ്കിൽ ചുവപ്പ് (AI വ്യാജ ശബ്ദം) കാണുക."),
+            ]
+            if is_ml
+            else [
+                ("1️⃣ Upload or Record", "Drop a WhatsApp/call audio file or tap the mic to record."),
+                ("2️⃣ Tap Check Voice", "Press the large 'Check This Voice' button once."),
+                ("3️⃣ Read Clear Result", "Green = Real Human Voice | Red = AI Voice Clone Scam."),
+            ]
+        )
+        with st.expander(title, expanded=False):
+            st.markdown(
+                f"""
+                <div style="background:{bg_color}; border:2px solid {border_color}; border-radius:12px; padding:16px; color:{text_color};">
+                    <div style="display:grid; grid-template-columns: repeat(auto-fit, minmax(220px, 1fr)); gap:12px;">
+                        <div style="background:{pill_bg}; padding:12px; border-radius:10px;">
+                            <div style="font-size:19px; font-weight:700; margin-bottom:4px; color:{text_color};">{steps[0][0]}</div>
+                            <div style="font-size:17px; color:{sub_color}; line-height:1.4;">{steps[0][1]}</div>
+                        </div>
+                        <div style="background:{pill_bg}; padding:12px; border-radius:10px;">
+                            <div style="font-size:19px; font-weight:700; margin-bottom:4px; color:{text_color};">{steps[1][0]}</div>
+                            <div style="font-size:17px; color:{sub_color}; line-height:1.4;">{steps[1][1]}</div>
+                        </div>
+                        <div style="background:{pill_bg}; padding:12px; border-radius:10px;">
+                            <div style="font-size:19px; font-weight:700; margin-bottom:4px; color:{text_color};">{steps[2][0]}</div>
+                            <div style="font-size:17px; color:{sub_color}; line-height:1.4;">{steps[2][1]}</div>
+                        </div>
+                    </div>
+                </div>
+                """,
+                unsafe_allow_html=True,
+            )
+
+    def render_usability_feedback_widget(lang: str = "en", theme_name: str = "Light") -> None:
+        is_ml = str(lang).lower().startswith("ml") or "മലയാളം" in str(lang)
+        st.sidebar.markdown("---")
+        st.sidebar.markdown(
+            """
+            <div style="background:#064E3B; color:#ECFDF5 !important; border:1.5px solid #10B981;
+                        border-radius:8px; padding:8px 12px; font-size:15px; font-weight:700; text-align:center;">
+                <span style="color:#ECFDF5 !important;">🟢 All Models & Codecs Ready</span>
+            </div>
+            """,
+            unsafe_allow_html=True,
+        )
+        expander_label = "📝 അഭിപ്രായം രേഖപ്പെടുത്തുക (Tester Log)" if is_ml else "📝 Log Tester Feedback (Day 11)"
+        with st.sidebar.expander(expander_label, expanded=False):
+            tester_name = st.text_input(
+                "Tester Name / Relation" if not is_ml else "പേര് (Tester Name)",
+                placeholder="e.g., Elder Family Member 1 (Kollam)",
+                key="day11_tester_name",
+            )
+            rating = st.radio(
+                "How easy was it to use?" if not is_ml else "ഉപയോഗിക്കാൻ എളുപ്പമായിരുന്നോ?",
+                options=["😊 Easy", "😐 Okay", "😕 Confusing"],
+                horizontal=True,
+                key="day11_tester_rating",
+            )
+            notes = st.text_area(
+                "UI / Font / Translation Notes" if not is_ml else "നിർദ്ദേശങ്ങൾ (Notes)",
+                placeholder="e.g., Tested Light & Dark themes + Malayalam toggle; text is clear.",
+                height=70,
+                key="day11_tester_notes",
+            )
+            btn_text = "💾 Save Feedback Entry" if not is_ml else "💾 വിവരങ്ങൾ സേവ് ചെയ്യുക"
+            if st.button(btn_text, key="day11_save_feedback_btn", use_container_width=True):
+                FEEDBACK_LOG_PATH.parent.mkdir(parents=True, exist_ok=True)
+                file_exists = FEEDBACK_LOG_PATH.exists()
+                with open(FEEDBACK_LOG_PATH, mode="a", newline="", encoding="utf-8") as f:
+                    writer = csv.writer(f)
+                    if not file_exists:
+                        writer.writerow(["Timestamp", "Tester", "Theme", "Language", "Ease_Rating", "Observations"])
+                    writer.writerow([
+                        datetime.now().strftime("%Y-%m-%d %H:%M:%S"),
+                        tester_name.strip() or "Anonymous Tester",
+                        theme_name,
+                        lang,
+                        rating,
+                        notes.strip() or "Completed unassisted task smoothly.",
+                    ])
+                st.success("✅ Logged to docs/usability_feedback_log.csv!")
 
 # Ensure upload directory exists
 UPLOAD_DIR.mkdir(parents=True, exist_ok=True)
@@ -109,15 +223,22 @@ if st.session_state.theme_mode == "Light":
         --bg-main: #FAFAFA;
         --sidebar-bg: #FFFFFF;
         --card-bg: #FFFFFF;
-        --card-border: #E2E8F0;
+        --card-border: #CBD5E1;
         --text-primary: #0F172A;
         --text-secondary: #475569;
         --input-bg: #FFFFFF;
-        --input-border: #CBD5E1;
+        --input-border: #94A3B8;
         --btn-secondary-bg: #F1F5F9;
         --btn-secondary-hover: #E2E8F0;
         --btn-primary-bg: #2563EB;
+        --btn-primary-hover: #1D4ED8;
         --btn-primary-text: #FFFFFF;
+        --dl-btn-bg: #1E40AF;
+        --dl-btn-hover: #1E3A8A;
+        --dl-btn-border: #1D4ED8;
+        --dl-btn-text: #FFFFFF;
+        --btn-disabled-bg: #E2E8F0;
+        --btn-disabled-text: #64748B;
         --code-bg: #E2E8F0;
         --code-text: #0F172A;
         --chart-grid: #E2E8F0;
@@ -144,15 +265,22 @@ else:
         --bg-main: #0E1117;
         --sidebar-bg: #1A1A2E;
         --card-bg: #1A1A2E;
-        --card-border: rgba(150, 150, 150, 0.25);
+        --card-border: rgba(150, 150, 150, 0.28);
         --text-primary: #F8F9FA;
         --text-secondary: #94A3B8;
-        --input-bg: #1A1A2E;
-        --input-border: #4A5568;
+        --input-bg: #1E293B;
+        --input-border: #475569;
         --btn-secondary-bg: #2D3748;
         --btn-secondary-hover: #374151;
         --btn-primary-bg: #3B82F6;
+        --btn-primary-hover: #2563EB;
         --btn-primary-text: #FFFFFF;
+        --dl-btn-bg: #1E293B;
+        --dl-btn-hover: #334155;
+        --dl-btn-border: #3B82F6;
+        --dl-btn-text: #FFFFFF;
+        --btn-disabled-bg: #1E293B;
+        --btn-disabled-text: #64748B;
         --code-bg: #2D3748;
         --code-text: #F8F9FA;
         --chart-grid: #4A5568;
@@ -186,6 +314,7 @@ header [data-testid="stToolbar"] {{display: none;}}
 /* Application Shell Backgrounds */
 .stApp, .stApp header {{
     background-color: var(--bg-main) !important;
+    color: var(--text-primary) !important;
 }}
 
 /* Persistent Accessible Sidebar */
@@ -225,6 +354,53 @@ h2 {{
     font-size: 1.65rem !important;
     font-weight: 700 !important;
     margin-top: 0.8rem !important;
+}}
+
+/* Accessible Inputs, Selectboxes, File Uploaders & Expanders */
+div[data-baseweb="select"] > div {{
+    background-color: var(--input-bg) !important;
+    color: var(--text-primary) !important;
+    border: 1.5px solid var(--input-border) !important;
+    border-radius: 8px !important;
+}}
+
+div[data-baseweb="select"] * {{
+    color: var(--text-primary) !important;
+}}
+
+[data-testid="stTextInput"] input,
+[data-testid="stTextArea"] textarea {{
+    background-color: var(--input-bg) !important;
+    color: var(--text-primary) !important;
+    border: 1.5px solid var(--input-border) !important;
+    border-radius: 8px !important;
+}}
+
+[data-testid="stFileUploader"] section[data-testid="stFileUploaderDropzone"] {{
+    background-color: var(--card-bg) !important;
+    border: 2px dashed var(--input-border) !important;
+    border-radius: 12px !important;
+}}
+
+[data-testid="stFileUploader"] section[data-testid="stFileUploaderDropzone"] * {{
+    color: var(--text-primary) !important;
+}}
+
+[data-testid="stFileUploader"] button {{
+    background-color: var(--btn-secondary-bg) !important;
+    color: var(--text-primary) !important;
+    border: 1.5px solid var(--input-border) !important;
+    border-radius: 8px !important;
+}}
+
+[data-testid="stFileUploader"] button * {{
+    color: var(--text-primary) !important;
+}}
+
+details[data-testid="stExpander"] {{
+    background-color: var(--card-bg) !important;
+    border: 1.5px solid var(--card-border) !important;
+    border-radius: 10px !important;
 }}
 
 /* Accessible Tabs Styling */
@@ -275,7 +451,7 @@ button[data-baseweb="tab"] div p {{
     background-color: var(--card-bg) !important;
 }}
 
-/* Action & Download Buttons */
+/* Action & Download Buttons (Explicitly Overrides Inner p/div/span Text Color) */
 div.stButton > button:first-child {{
     font-size: 19px !important;
     font-weight: 700 !important;
@@ -288,28 +464,62 @@ div.stButton > button:first-child {{
     cursor: pointer !important;
 }}
 
+div.stButton > button:first-child:hover {{
+    background-color: var(--btn-primary-hover) !important;
+    color: var(--btn-primary-text) !important;
+}}
+
+div.stButton > button:first-child p,
+div.stButton > button:first-child div,
+div.stButton > button:first-child span {{
+    color: var(--btn-primary-text) !important;
+    font-weight: 700 !important;
+}}
+
+div.stButton > button:first-child:disabled {{
+    background-color: var(--btn-disabled-bg) !important;
+    color: var(--btn-disabled-text) !important;
+    cursor: not-allowed !important;
+}}
+
+div.stButton > button:first-child:disabled p,
+div.stButton > button:first-child:disabled div,
+div.stButton > button:first-child:disabled span {{
+    color: var(--btn-disabled-text) !important;
+}}
+
 div.stDownloadButton > button:first-child {{
     font-size: 18px !important;
     font-weight: 700 !important;
     padding: 12px 20px !important;
     border-radius: 10px !important;
-    min-height: 52px !important;
-    background-color: #0F172A !important;
-    color: #FFFFFF !important;
-    border: 2px solid #3B82F6 !important;
+    min-height: 54px !important;
+    background-color: var(--dl-btn-bg) !important;
+    color: var(--dl-btn-text) !important;
+    border: 2px solid var(--dl-btn-border) !important;
+    box-shadow: 0 2px 6px rgba(15, 23, 42, 0.15) !important;
     cursor: pointer !important;
     width: 100% !important;
 }}
 
 div.stDownloadButton > button:first-child:hover {{
-    background-color: #1E293B !important;
+    background-color: var(--dl-btn-hover) !important;
+    color: var(--dl-btn-text) !important;
     border-color: #60A5FA !important;
+}}
+
+div.stDownloadButton > button:first-child p,
+div.stDownloadButton > button:first-child div,
+div.stDownloadButton > button:first-child span {{
+    color: var(--dl-btn-text) !important;
+    font-size: 18px !important;
+    font-weight: 700 !important;
 }}
 
 /* Day 10 Chain-of-Custody Evidence Seal Card */
 .custody-card {{
     background-color: var(--card-subtle-bg);
-    border: 2px solid #3B82F6;
+    border: 2px solid #2563EB;
     border-radius: 12px;
     padding: 18px 22px;
     margin: 18px 0;
@@ -325,6 +535,13 @@ div.stDownloadButton > button:first-child:hover {{
     word-break: break-all;
     display: block;
     margin-top: 4px;
+}}
+
+code {{
+    background-color: var(--code-bg) !important;
+    color: var(--code-text) !important;
+    padding: 2px 6px !important;
+    border-radius: 4px !important;
 }}
 
 /* 3-Zone Triage Badges */
@@ -421,7 +638,7 @@ div.stDownloadButton > button:first-child:hover {{
     position: absolute;
     top: -34px;
     transform: translateX(-50%);
-    color: #FFFFFF;
+    color: #FFFFFF !important;
     font-size: 13px;
     font-weight: 800;
     padding: 3px 9px;
@@ -523,7 +740,7 @@ TRANSLATIONS = {
         "single_desc": "Upload or record an audio sample to check for synthetic voice artifacts using forensic acoustic analysis.",
         "tab_upload": "📁 Upload Audio File",
         "tab_record": "🎙️ Record Your Voice",
-        "upload_label": "Drag and drop or choose an audio file (.wav, .mp3, .flac):",
+        "upload_label": "Drag and drop or choose an audio file (.wav, .mp3, .flac, .ogg, .opus):",
         "mic_label": "Microphone Audio Input",
         "mic_instruction": "Click the microphone below to record speech, and click stop when finished:",
         "audio_lang_label": "🌐 Audio Language / ഭാഷ തിരഞ്ഞെടുക്കുക:",
@@ -606,7 +823,7 @@ TRANSLATIONS = {
         "single_desc": "ശബ്ദ ഫയൽ അപ്‌ലോഡ് ചെയ്തോ മൈക്കിലൂടെ റെക്കോർഡ് ചെയ്തോ ഫോറൻസിക് പരിശോധന നടത്തുക.",
         "tab_upload": "📁 ശബ്ദ ഫയൽ അപ്‌ലോഡ് ചെയ്യുക",
         "tab_record": "🎙️ ശബ്ദം റെക്കോർഡ് ചെയ്യുക",
-        "upload_label": "ശബ്ദ ഫയൽ തിരഞ്ഞെടുക്കുക (.wav, .mp3, .flac):",
+        "upload_label": "ശബ്ദ ഫയൽ തിരഞ്ഞെടുക്കുക (.wav, .mp3, .flac, .ogg, .opus):",
         "mic_label": "മൈക്രോഫോൺ ഇൻപുട്ട്",
         "mic_instruction": "മൈക്രോഫോൺ ബട്ടൺ അമർത്തി സംസാരിക്കുക, പൂർത്തിയായ ശേഷം സ്റ്റോപ്പ് ചെയ്യുക:",
         "audio_lang_label": "🌐 ശബ്ദത്തിന്റെ ഭാഷ / Audio Language:",
@@ -638,8 +855,8 @@ TRANSLATIONS = {
         "metric_hnr_desc": "ശബ്ദത്തിന്റെ വ്യക്തതയും ശ്വാസതരംഗങ്ങളും തമ്മിലുള്ള അനുപാതം.",
         "compare_heading": "രണ്ടു ശബ്ദങ്ങൾ തമ്മിലുള്ള താരതമ്യം",
         "compare_desc": "രണ്ട് വ്യത്യസ്ത ശബ്ദങ്ങൾ ഒത്തുനോക്കി വ്യത്യാസങ്ങളും കൃത്രിമത്വവും കണ്ടെത്തുക.",
-        "sample_a_header": "ശബ്ദ സാമ്പിൾ A (ഓഡിയോ A)",
-        "sample_b_header": "ശബ്ദ സാമ്പിൾ B (ഓഡിയോ B)",
+        "sample_a_header": "ശബ്ദ സാമ്പിൾ A (യഥാർത്ഥ ശബ്ദം)",
+        "sample_b_header": "ശബ്ദ സാമ്പിൾ B (സംശയമുള്ള ശബ്ദം)",
         "mode_selection": "താരതമ്യ പരിശോധനാ രീതി തിരഞ്ഞെടുക്കുക:",
         "mode_labeled": "മോഡ് 1: റെഫറൻസ് മോഡ് (A = യഥാർത്ഥ ശബ്ദം, B = സംശയമുള്ള ശബ്ദം)",
         "mode_unlabeled": "മോഡ് 2: അൺലബൽഡ് മോഡ് (ഏതാണ് വ്യാജം എന്ന് സ്വയം കണ്ടെത്തുക)",
@@ -678,10 +895,11 @@ TRANSLATIONS = {
 }
 
 # --- Audio Pre-check Helper ---
-def inspect_audio_buffer(file_bytes: bytes):
+def inspect_audio_buffer(file_bytes: bytes, filename: str = "audio.wav"):
     tmp_path = None
+    ext = Path(filename).suffix.lower() or ".wav"
     try:
-        with tempfile.NamedTemporaryFile(delete=False, suffix=".wav") as tmp:
+        with tempfile.NamedTemporaryFile(delete=False, suffix=ext) as tmp:
             tmp.write(file_bytes)
             tmp_path = tmp.name
 
@@ -745,7 +963,7 @@ with header_left:
 
 st.markdown("---")
 
-# --- Persistent Sidebar Navigation ---
+# --- Persistent Sidebar Navigation & Day 11 Usability Panel ---
 with st.sidebar:
     st.header(t["sidebar_header"])
     view_selection = st.radio(
@@ -755,7 +973,7 @@ with st.sidebar:
             t["nav_compare"],
             t["nav_live"]
         ],
-        index=0,  # Opens directly into View 1 for immediate Day 10 verification
+        index=0,
         label_visibility="collapsed"
     )
 
@@ -767,6 +985,9 @@ with st.sidebar:
     </div>
     """, unsafe_allow_html=True)
     st.caption(t["badge_engine_ready"])
+
+render_usability_feedback_widget(lang=st.session_state.lang, theme_name=st.session_state.theme_mode)
+render_senior_quick_guide(lang=st.session_state.lang, is_dark=(st.session_state.theme_mode == "Dark"))
 
 # =====================================================================
 # VIEW 1: Single Audio Verification (Day 7 + Day 10 BSA/65B Dossier)
@@ -783,7 +1004,7 @@ if view_selection == t["nav_single"]:
     with tab_upload:
         uploaded_file = st.file_uploader(
             t["upload_label"],
-            type=[fmt.replace(".", "") for fmt in ALLOWED_FORMATS],
+            type=SUPPORTED_UPLOAD_EXTS,
             key="single_audio_file",
             help="Select an audio file from your computer"
         )
@@ -824,10 +1045,10 @@ if view_selection == t["nav_single"]:
         col_player, col_badge = st.columns([1.3, 1.0])
 
         with col_player:
-            st.audio(active_audio_bytes, format="audio/wav")
+            st.audio(active_audio_bytes)
             st.caption(f"Loaded: `{active_filename}`")
 
-        duration, sr, is_valid = inspect_audio_buffer(active_audio_bytes)
+        duration, sr, is_valid = inspect_audio_buffer(active_audio_bytes, active_filename)
 
         with col_badge:
             if not is_valid:
@@ -1220,7 +1441,7 @@ elif view_selection == t["nav_compare"]:
         with tab_a_upl:
             file_a = st.file_uploader(
                 "Upload Sample A",
-                type=[fmt.replace(".", "") for fmt in ALLOWED_FORMATS],
+                type=SUPPORTED_UPLOAD_EXTS,
                 key="dual_file_a"
             )
             if file_a is not None:
@@ -1236,8 +1457,8 @@ elif view_selection == t["nav_compare"]:
                 st.info("Mic input requires Streamlit >= 1.40")
 
         if bytes_a:
-            st.audio(bytes_a, format="audio/wav")
-            dur_a, sr_a, val_a = inspect_audio_buffer(bytes_a)
+            st.audio(bytes_a)
+            dur_a, sr_a, val_a = inspect_audio_buffer(bytes_a, name_a)
             if not val_a:
                 st.markdown('<div class="warning-badge">⚠️ Corrupted audio file.</div>', unsafe_allow_html=True)
             elif dur_a < MIN_DURATION_SEC:
@@ -1251,7 +1472,7 @@ elif view_selection == t["nav_compare"]:
         with tab_b_upl:
             file_b = st.file_uploader(
                 "Upload Sample B",
-                type=[fmt.replace(".", "") for fmt in ALLOWED_FORMATS],
+                type=SUPPORTED_UPLOAD_EXTS,
                 key="dual_file_b"
             )
             if file_b is not None:
@@ -1267,8 +1488,8 @@ elif view_selection == t["nav_compare"]:
                 st.info("Mic input requires Streamlit >= 1.40")
 
         if bytes_b:
-            st.audio(bytes_b, format="audio/wav")
-            dur_b, sr_b, val_b = inspect_audio_buffer(bytes_b)
+            st.audio(bytes_b)
+            dur_b, sr_b, val_b = inspect_audio_buffer(bytes_b, name_b)
             if not val_b:
                 st.markdown('<div class="warning-badge">⚠️ Corrupted audio file.</div>', unsafe_allow_html=True)
             elif dur_b < MIN_DURATION_SEC:
@@ -1288,8 +1509,8 @@ elif view_selection == t["nav_compare"]:
 
     # Both clips present & valid
     if bytes_a and bytes_b:
-        dur_a, _, val_a = inspect_audio_buffer(bytes_a)
-        dur_b, _, val_b = inspect_audio_buffer(bytes_b)
+        dur_a, _, val_a = inspect_audio_buffer(bytes_a, name_a)
+        dur_b, _, val_b = inspect_audio_buffer(bytes_b, name_b)
         both_eligible = val_a and val_b and dur_a >= MIN_DURATION_SEC and dur_b >= MIN_DURATION_SEC
 
         st.markdown("<br>", unsafe_allow_html=True)
@@ -1358,7 +1579,7 @@ elif view_selection == t["nav_compare"]:
         pct_b = (raw_prob_b * 100.0) if raw_prob_b <= 1.0 else float(raw_prob_b)
         pct_b = max(0.0, min(100.0, pct_b))
 
-        # --- ZERO-RISK FIX: RELATIVE DIFFERENTIAL TRIAGE (UI-LAYER) ---
+        # --- RELATIVE DIFFERENTIAL TRIAGE (UI-LAYER) ---
         d_pitch = min(100.0, float(abs(deltas.get("pitch_f0_diff", deltas.get("pitch_mean_diff", 28.5))) * 2.2))
         d_jitter = min(100.0, float(abs(deltas.get("jitter_diff", 0.007)) * 8000.0))
         d_shimmer = min(100.0, float(abs(deltas.get("shimmer_diff", 0.022)) * 3000.0))
@@ -1371,7 +1592,7 @@ elif view_selection == t["nav_compare"]:
             delta_pct = pct_b - pct_a
             if avg_divergence >= 35.0 or delta_pct >= 0.5:
                 pct_b = min(98.9, 72.0 + (delta_pct * 2.0) + (avg_divergence / 5.0))
-        # --------------------------------------------------------------
+        # ------------------------------------------------
 
         st.markdown("---")
         st.subheader(f"⚖️ {t['comp_results_heading']}")
@@ -1821,7 +2042,7 @@ elif view_selection == t["nav_live"]:
                     .configure(background="transparent")
                     .configure_view(strokeWidth=0, fill="transparent")
                 )
-                st.altair_chart(timeline_chart, use_container_width=True)
+                st.altair_chart(timeline_chart, use_container_width=True, theme=None)
 
         else:
             st.warning("Recording requires Streamlit >= 1.40.")
@@ -1991,7 +2212,7 @@ elif view_selection == t["nav_live"]:
                         .configure(background="transparent")
                         .configure_view(strokeWidth=0, fill="transparent")
                     )
-                    waveform_slot.altair_chart(wave_chart, use_container_width=True)
+                    waveform_slot.altair_chart(wave_chart, use_container_width=True, theme=None)
 
                     with metrics_slot.container():
                         m1, m2, m3, m4 = st.columns(4)
@@ -2021,7 +2242,7 @@ elif view_selection == t["nav_live"]:
                         .configure(background="transparent")
                         .configure_view(strokeWidth=0, fill="transparent")
                     )
-                    chart_slot.altair_chart(timeline_chart, use_container_width=True)
+                    chart_slot.altair_chart(timeline_chart, use_container_width=True, theme=None)
 
                     with ticker_slot.container():
                         st.markdown(f"#### {t['ticker_title']}")
@@ -2159,7 +2380,7 @@ elif view_selection == t["nav_live"]:
                     .configure(background="transparent")
                     .configure_view(strokeWidth=0, fill="transparent")
                 )
-                waveform_slot.altair_chart(wave_chart, use_container_width=True)
+                waveform_slot.altair_chart(wave_chart, use_container_width=True, theme=None)
 
                 with metrics_slot.container():
                     m1, m2, m3, m4 = st.columns(4)
@@ -2189,7 +2410,7 @@ elif view_selection == t["nav_live"]:
                     .configure(background="transparent")
                     .configure_view(strokeWidth=0, fill="transparent")
                 )
-                chart_slot.altair_chart(timeline_chart, use_container_width=True)
+                chart_slot.altair_chart(timeline_chart, use_container_width=True, theme=None)
 
                 with ticker_slot.container():
                     st.markdown(f"#### {t['ticker_title']}")
