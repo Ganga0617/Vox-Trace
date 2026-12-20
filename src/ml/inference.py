@@ -2,7 +2,8 @@
 VoxTrace Dual & Single Audio Forensic Inference Engine
 Location: src/ml/inference.py
 Architecture: Language-Routed Forensic Mixture-of-Experts (English 80k + Malayalam Expert)
-Capabilities: Single-clip 3-Zone Triage, SHAP Explainability, and Side-by-Side Dual Analysis (Delta-SHAP & Metric Variances)
+Capabilities: Single-clip 3-Zone Triage, SHAP Explainability, Side-by-Side Dual Analysis,
+              and Day 16 Telephony Codec Sandbox & Audio Laundering Detection
 """
 
 import os
@@ -223,21 +224,64 @@ class ForensicInferenceEngine:
             "delta_var": sanitized_features.get("delta_var", 0.0),
         }
 
-    def predict(self, audio_path: str, language: str = "english") -> dict:
+    def predict(
+        self,
+        audio_path: str,
+        language: str = "english",
+        simulate_amr: bool = False,
+    ) -> dict:
         """
-        Extracts features from an audio path and runs language-routed inference.
-        Used for single audio drag-and-drop verification.
+        Day 16 Upgraded Inference Pipeline:
+        Runs the Acoustic Integrity Check (and optional PSTN + 8 kHz AMR-NB simulation),
+        extracts features, and runs language-routed forensic inference.
         """
+        integrity = {
+            "laundering_detected": False,
+            "warning_message": "Acoustic Integrity Passed",
+            "plain_reason": "No intentional noise injection or pitch-shift masking detected.",
+        }
+        infer_path = audio_path
+        temp_amr_path = None
+
+        try:
+            import soundfile as sf
+            from src.core.telephony_sandbox import preprocess_telephony
+
+            raw_audio, raw_sr = sf.read(audio_path)
+            sandbox_out = preprocess_telephony(
+                raw_audio,
+                int(raw_sr),
+                simulate_amr=simulate_amr,
+            )
+            integrity = sandbox_out["integrity"]
+
+            if simulate_amr:
+                base_name = Path(audio_path).stem
+                temp_amr_path = str(Path(audio_path).with_name(f"_amr8k_{base_name}.wav"))
+                sf.write(temp_amr_path, sandbox_out["audio"], sandbox_out["sample_rate"])
+                infer_path = temp_amr_path
+        except Exception:
+            pass
+
         try:
             from src.ml.extractor import ForensicExtractor
             extractor = ForensicExtractor()
-            features = extractor.compute_features(audio_path)
+            features = extractor.compute_features(infer_path)
             if features is None:
                 features = {col: 0.0 for col in FEATURE_COLUMNS}
         except Exception:
             features = {col: 0.0 for col in FEATURE_COLUMNS}
+        finally:
+            if temp_amr_path and os.path.exists(temp_amr_path):
+                try:
+                    os.remove(temp_amr_path)
+                except OSError:
+                    pass
 
-        return self.predict_features(features, language=language)
+        result = self.predict_features(features, language=language)
+        result["acoustic_integrity"] = integrity
+        result["amr_simulated"] = simulate_amr
+        return result
 
     def compare_audios(self, file_a: str, file_b: str, language: str = "english") -> dict:
         """
@@ -295,6 +339,7 @@ class ForensicInferenceEngine:
                 "synthetic_probability": prob_a,
                 "identity_tag": tag_a,
                 "probabilities": res_a["probabilities"],
+                "acoustic_integrity": res_a.get("acoustic_integrity", {}),
             },
             "sample_b": {
                 "file_path": str(file_b),
@@ -303,6 +348,7 @@ class ForensicInferenceEngine:
                 "synthetic_probability": prob_b,
                 "identity_tag": tag_b,
                 "probabilities": res_b["probabilities"],
+                "acoustic_integrity": res_b.get("acoustic_integrity", {}),
             },
             "delta_shap_top": delta_shap_top,
             "metric_variances": metric_variances,

@@ -4,10 +4,12 @@ VoxTrace - Forensic Voice Verification Dashboard
 Location: src/ui/app.py
 Accessibility: WCAG 2.1 AA Compliant (Light & Dark Mode Adaptive, 18px+ typography)
 Multilingual: English / Malayalam Interface
-Phase 3 Milestone: Day 10 & Day 11 - BSA / Section 65B Dossier + Senior Usability Audit
+Phase 3 Milestones: Day 10 (BSA / Section 65B Dossier), Day 11 (Senior Usability Audit),
+                    and Day 16 (Telephony Codec Sandbox & Audio Laundering Detector)
 Includes:
-  - View 1: Single Audio Verification (3-Zone Triage, Live Score Meter Badge, Layman Biometrics, SHAP, 1-Click PDF/JSON Dossier)
-  - View 2: Side-by-Side Dual Comparison (Relative Differential Triage, Divergence Chart, Delta Table, 1-Click Dual PDF/JSON Dossier)
+  - View 1: Single Audio Verification (3-Zone Triage, Live Score Meter Badge, AMR-NB Toggle,
+              Integrity Alert Banner, Clean vs. 8 kHz Comparison, Layman Biometrics, SHAP, PDF/JSON Dossier)
+  - View 2: Side-by-Side Dual Comparison (Relative Differential Triage, Divergence Chart, Delta Table, PDF/JSON Dossier)
   - View 3: Live Call Tracker (3 Distinct Operating Modes:
               1. Record & Analyze Single Clip
               2. Real-Time Hardware Mic Monitor (Continuous Ambient Room Capture)
@@ -729,7 +731,7 @@ TRANSLATIONS = {
     "en": {
         "app_title": "VoxTrace",
         "tagline": "AI Voice Scam Detection System",
-        "badge_engine_ready": "🟢 Engine: Multilingual-Ready (v2.5 BSA-65B)",
+        "badge_engine_ready": "🟢 Engine: Multilingual-Ready (v2.6 Day-16)",
         "sidebar_header": "Navigation",
         "nav_single": "1. Single Audio Verification",
         "nav_compare": "2. Side-by-Side Comparison",
@@ -812,7 +814,7 @@ TRANSLATIONS = {
     "ml": {
         "app_title": "വോക്സ്ട്രേസ് (VoxTrace)",
         "tagline": "AI വോയ്‌സ് തട്ടിപ്പ് തടയൽ സംവിധാനം",
-        "badge_engine_ready": "🟢 സിസ്റ്റം സജ്ജമാണ് (v2.5 BSA-65B)",
+        "badge_engine_ready": "🟢 സിസ്റ്റം സജ്ജമാണ് (v2.6 Day-16)",
         "sidebar_header": "മെനു (Navigation)",
         "nav_single": "1. ഒറ്റ ശബ്ദ പരിശോധന",
         "nav_compare": "2. രണ്ടു ശബ്ദങ്ങൾ തമ്മിലുള്ള താരതമ്യം",
@@ -990,7 +992,7 @@ render_usability_feedback_widget(lang=st.session_state.lang, theme_name=st.sessi
 render_senior_quick_guide(lang=st.session_state.lang, is_dark=(st.session_state.theme_mode == "Dark"))
 
 # =====================================================================
-# VIEW 1: Single Audio Verification (Day 7 + Day 10 BSA/65B Dossier)
+# VIEW 1: Single Audio Verification (Day 7 + Day 10 + Day 16 Sandbox)
 # =====================================================================
 if view_selection == t["nav_single"]:
     st.subheader(t["single_heading"])
@@ -1022,18 +1024,10 @@ if view_selection == t["nav_single"]:
         else:
             st.warning("⚠️ `st.audio_input` requires Streamlit >= 1.40. Please update via `pip install --upgrade streamlit`.")
 
-    # Invalidate stale results if audio is changed or removed
-    current_audio_key = f"{active_filename}_{len(active_audio_bytes)}" if active_audio_bytes else None
+    # Audio Playback, Pre-Check & Day 16 Controls
+    current_audio_key = None
+    simulate_amr = False
 
-    if active_audio_bytes is None:
-        st.session_state.pop("day7_result", None)
-        st.session_state.pop("last_analyzed_key", None)
-        st.session_state.pop("day10_v1_meta", None)
-    elif st.session_state.get("last_analyzed_key") != current_audio_key:
-        st.session_state.pop("day7_result", None)
-        st.session_state.pop("day10_v1_meta", None)
-
-    # Audio Playback & Pre-Check
     if active_audio_bytes is not None:
         file_path = UPLOAD_DIR / active_filename
         with open(file_path, "wb") as f:
@@ -1075,6 +1069,19 @@ if view_selection == t["nav_single"]:
             help="Routes audio to the dedicated acoustic expert model to ensure maximum forensic precision."
         )
 
+        # Day 16: Simulate Phone Call Quality (8 kHz AMR-NB) Test Switch
+        simulate_amr = st.toggle(
+            "📞 Simulate Phone Call Quality (8 kHz AMR-NB)",
+            value=False,
+            key="simulate_amr_toggle",
+            help="Applies 300 Hz–3400 Hz PSTN bandpass and 8 kHz narrowband cellular compression before analysis."
+        )
+
+        current_audio_key = f"{active_filename}_{len(active_audio_bytes)}_{audio_lang}_{simulate_amr}"
+        if st.session_state.get("last_analyzed_key") != current_audio_key:
+            st.session_state.pop("day7_result", None)
+            st.session_state.pop("day10_v1_meta", None)
+
         # Forensic Analysis Trigger Button
         if st.button(t["btn_analyze"], disabled=not is_eligible):
             if audio_lang == "Malayalam":
@@ -1086,7 +1093,7 @@ if view_selection == t["nav_single"]:
                 st.error(f"Model file not found at `{active_model}`. Please ensure the model package is saved.")
             else:
                 try:
-                    with st.spinner(f"Extracting 314 acoustic features & running {audio_lang} forensic inference..."):
+                    with st.spinner(f"Running integrity check, extracting features & running {audio_lang} forensic inference..."):
                         from src.ml.inference import ForensicInferenceEngine
 
                         try:
@@ -1095,9 +1102,16 @@ if view_selection == t["nav_single"]:
                             engine = ForensicInferenceEngine()
 
                         try:
-                            result = engine.predict(str(file_path), language=audio_lang.lower())
+                            result = engine.predict(
+                                str(file_path),
+                                language=audio_lang.lower(),
+                                simulate_amr=simulate_amr,
+                            )
                         except TypeError:
-                            result = engine.predict(str(file_path))
+                            try:
+                                result = engine.predict(str(file_path), language=audio_lang.lower())
+                            except TypeError:
+                                result = engine.predict(str(file_path))
 
                         st.session_state["day7_result"] = result
                         st.session_state["last_analyzed_key"] = current_audio_key
@@ -1113,8 +1127,12 @@ if view_selection == t["nav_single"]:
                 except Exception as e:
                     st.error("An unexpected error occurred during audio processing.")
                     st.exception(e)
+    else:
+        st.session_state.pop("day7_result", None)
+        st.session_state.pop("last_analyzed_key", None)
+        st.session_state.pop("day10_v1_meta", None)
 
-    # Render Day 7 Single Results + Day 10 Forensic Dossier
+    # Render Day 7 Single Results + Day 16 Integrity & Comparison + Day 10 Forensic Dossier
     if (
         active_audio_bytes is not None
         and "day7_result" in st.session_state
@@ -1170,9 +1188,47 @@ if view_selection == t["nav_single"]:
 
         st.markdown("---")
         st.subheader(f"🛡️ {t['results_heading']}")
-        st.caption(f"Verified Clip: `{file_analyzed}` | Triage Protocol: Dynamic 3-Zone (0.35 / 0.65)")
+        mode_tag = "8 kHz AMR-NB Simulated" if res.get("amr_simulated") else "Original Upload"
+        st.caption(f"Verified Clip: `{file_analyzed}` | Mode: **{mode_tag}** | Triage Protocol: Dynamic 3-Zone (0.35 / 0.65)")
 
         st.markdown(badge_html, unsafe_allow_html=True)
+
+        # --- Day 16: High-Contrast Audio Integrity Alert Banner ---
+        integrity = res.get("acoustic_integrity", {})
+        if integrity.get("laundering_detected"):
+            st.markdown(
+                f"""<div class="triage-badge-uncertain" style="text-align:left; font-size:1.1rem !important;">
+                    {integrity.get("warning_message", "⚠️ Intentional acoustic masking/noise injection detected.")}<br>
+                    <span style="font-size:0.95rem; font-weight:500;">{integrity.get("plain_reason", "")}</span>
+                </div>""",
+                unsafe_allow_html=True,
+            )
+        else:
+            st.markdown(
+                """<div class="quality-badge">🟢 Acoustic Integrity Passed — No noise injection or pitch-shift masking detected.</div>""",
+                unsafe_allow_html=True,
+            )
+
+        # --- Day 16: Clean vs. Telephony-Filtered (8 kHz AMR) Waveform Comparison ---
+        with st.expander("📊 Clean vs. Telephony-Filtered (8 kHz AMR) Comparison", expanded=False):
+            try:
+                from src.core.telephony_sandbox import simulate_amr_nb
+                raw_wav, raw_sr = sf.read(io.BytesIO(active_audio_bytes))
+                if raw_wav.ndim > 1:
+                    raw_wav = np.mean(raw_wav, axis=1)
+                amr_wav, amr_sr = simulate_amr_nb(raw_wav, int(raw_sr), target_sr=8000)
+
+                col_w1, col_w2 = st.columns(2)
+                with col_w1:
+                    st.caption(f"Clean Original ({raw_sr} Hz)")
+                    step_c = max(1, len(raw_wav) // 400)
+                    st.line_chart(pd.DataFrame({"Amplitude": raw_wav[::step_c]}), height=160)
+                with col_w2:
+                    st.caption(f"PSTN 300–3400 Hz + AMR-NB Filtered ({amr_sr} Hz)")
+                    step_a = max(1, len(amr_wav) // 400)
+                    st.line_chart(pd.DataFrame({"Amplitude": amr_wav[::step_a]}), height=160)
+            except Exception as plot_err:
+                st.info(f"Comparison preview unavailable: {plot_err}")
 
         st.markdown(f"**{t['risk_meter_title']}**")
         pointer_pos = min(max(synth_pct, 2.0), 98.0)
