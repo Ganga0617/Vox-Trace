@@ -4,7 +4,8 @@ Location: src/ml/inference.py
 Architecture: Language-Routed Forensic Mixture-of-Experts (English 80k + Malayalam Expert)
 Capabilities: Single-clip 3-Zone Triage, SHAP Explainability, Side-by-Side Dual Analysis,
               Day 16 Telephony Codec Sandbox & Audio Laundering Detection,
-              and Day 17 C2PA / Watermark Provenance Reader & Multi-Speaker Diarization
+              Day 17 C2PA / Watermark Provenance Reader & Multi-Speaker Diarization,
+              and Day 18 Multimodal Fusion (Acoustic + Offline STT Scam Intent Triage)
 """
 
 import os
@@ -41,6 +42,14 @@ try:
 except Exception as _diar_err:
     DIARIZER_AVAILABLE = False
     DIARIZER_IMPORT_ERROR = str(_diar_err)
+
+# Day 18 Safe Import (Multimodal Scam Intent Triage Engine)
+try:
+    from src.ml.intent_detector import get_intent_detector
+    INTENT_AVAILABLE = True
+except Exception as _intent_err:
+    INTENT_AVAILABLE = False
+    INTENT_IMPORT_ERROR = str(_intent_err)
 
 MALAYALAM_MODEL_PATH = Path(MODEL_PATH).parent / "forensic_model_malayalam.joblib"
 
@@ -421,6 +430,52 @@ class ForensicInferenceEngine:
             "tracks": diar.get("tracks", {}),
             "results": speaker_results,
         }
+
+    def apply_intent_fusion(
+        self,
+        audio_path: str,
+        prediction_result: dict,
+        force_stt: bool = False,
+    ) -> dict:
+        """
+        Day 18 Multimodal Fusion:
+        Runs lazy offline STT + scam keyword detection on prediction_result and
+        escalates borderline scores (0.35 - 0.65) with extortion keywords
+        to SUSPICIOUS_THREAT.
+        """
+        p_synth = float(prediction_result.get("synthetic_probability", 0.0))
+        acoustic_verdict = str(prediction_result.get("verdict", "UNCERTAIN / REQUIRES REVIEW"))
+
+        if not INTENT_AVAILABLE:
+            prediction_result["intent_analysis"] = {
+                "p_synth": p_synth,
+                "p_intent": 0.0,
+                "risk_final": round(0.7 * p_synth, 4),
+                "escalated_to_threat": False,
+                "final_verdict": acoustic_verdict,
+                "matched_keywords": [],
+                "transcript": "",
+                "warning_en": f"Intent engine unavailable: {INTENT_IMPORT_ERROR}",
+                "warning_ml": "",
+                "stt_backend": "unavailable",
+            }
+            return prediction_result
+
+        detector = get_intent_detector()
+        intent_out = detector.analyze_audio(
+            audio_path=audio_path,
+            p_synth=p_synth,
+            acoustic_verdict=acoustic_verdict,
+            force_stt=force_stt,
+        )
+        prediction_result["intent_analysis"] = intent_out
+
+        if intent_out.get("escalated_to_threat"):
+            prediction_result["verdict"] = "SUSPICIOUS_THREAT"
+            prediction_result["label"] = "SUSPICIOUS_THREAT"
+            prediction_result["triage_zone"] = "YELLOW"
+
+        return prediction_result
 
     def compare_audios(self, file_a: str, file_b: str, language: str = "english") -> dict:
         """

@@ -6,11 +6,13 @@ Accessibility: WCAG 2.1 AA Compliant (Light & Dark Mode Adaptive, 18px+ typograp
 Multilingual: English / Malayalam Interface
 Phase 3 Milestones: Day 10 (BSA / Section 65B Dossier), Day 11 (Senior Usability Audit),
                     Day 16 (Telephony Codec Sandbox & Audio Laundering Detector),
-                    and Day 17 (C2PA / Watermark Provenance Reader & Multi-Speaker Diarization)
+                    Day 17 (C2PA / Watermark Provenance Reader & Multi-Speaker Diarization),
+                    and Day 18 (Multimodal Fusion: Acoustic + Offline STT Scam Intent Triage)
 Includes:
   - View 1: Single Audio Verification (3-Zone Triage, Live Score Meter Badge, AMR-NB Toggle,
-              Multi-Speaker Diarization Toggle & Speaker A/B Selector, Provenance Header Scan,
-              Integrity Alert Banner, Clean vs. 8 kHz Comparison, Layman Biometrics, SHAP, PDF/JSON Dossier)
+              Multi-Speaker Diarization Toggle & Speaker A/B Selector, Day 18 Scam Intent Toggle
+              & Trigger Words Card, Provenance Header Scan, Integrity Alert Banner,
+              Clean vs. 8 kHz Comparison, Layman Biometrics, SHAP, PDF/JSON Dossier)
   - View 2: Side-by-Side Dual Comparison (Relative Differential Triage, Divergence Chart, Delta Table, PDF/JSON Dossier)
   - View 3: Live Call Tracker (3 Distinct Operating Modes:
               1. Record & Analyze Single Clip
@@ -733,7 +735,7 @@ TRANSLATIONS = {
     "en": {
         "app_title": "VoxTrace",
         "tagline": "AI Voice Scam Detection System",
-        "badge_engine_ready": "🟢 Engine: Multilingual-Ready (v2.7 Day-17)",
+        "badge_engine_ready": "🟢 Engine: Multilingual-Ready (v2.8 Day-18)",
         "sidebar_header": "Navigation",
         "nav_single": "1. Single Audio Verification",
         "nav_compare": "2. Side-by-Side Comparison",
@@ -816,7 +818,7 @@ TRANSLATIONS = {
     "ml": {
         "app_title": "വോക്സ്ട്രേസ് (VoxTrace)",
         "tagline": "AI വോയ്‌സ് തട്ടിപ്പ് തടയൽ സംവിധാനം",
-        "badge_engine_ready": "🟢 സിസ്റ്റം സജ്ജമാണ് (v2.7 Day-17)",
+        "badge_engine_ready": "🟢 സിസ്റ്റം സജ്ജമാണ് (v2.8 Day-18)",
         "sidebar_header": "മെനു (Navigation)",
         "nav_single": "1. ഒറ്റ ശബ്ദ പരിശോധന",
         "nav_compare": "2. രണ്ടു ശബ്ദങ്ങൾ തമ്മിലുള്ള താരതമ്യം",
@@ -994,7 +996,7 @@ render_usability_feedback_widget(lang=st.session_state.lang, theme_name=st.sessi
 render_senior_quick_guide(lang=st.session_state.lang, is_dark=(st.session_state.theme_mode == "Dark"))
 
 # =====================================================================
-# VIEW 1: Single Audio Verification (Day 7 + Day 10 + Day 16 + Day 17)
+# VIEW 1: Single Audio Verification (Day 7 + Day 10 + Day 16 + Day 17 + Day 18)
 # =====================================================================
 if view_selection == t["nav_single"]:
     st.subheader(t["single_heading"])
@@ -1026,10 +1028,11 @@ if view_selection == t["nav_single"]:
         else:
             st.warning("⚠️ `st.audio_input` requires Streamlit >= 1.40. Please update via `pip install --upgrade streamlit`.")
 
-    # Audio Playback, Pre-Check, Day 16 & Day 17 Controls
+    # Audio Playback, Pre-Check, Day 16, Day 17 & Day 18 Controls
     current_audio_key = None
     simulate_amr = False
     enable_diarization = False
+    enable_intent = False
 
     if active_audio_bytes is not None:
         file_path = UPLOAD_DIR / active_filename
@@ -1089,7 +1092,15 @@ if view_selection == t["nav_single"]:
                 help="Day 17: Uses lightweight VAD + acoustic clustering to analyze each speaker independently."
             )
 
-        current_audio_key = f"{active_filename}_{len(active_audio_bytes)}_{audio_lang}_{simulate_amr}_{enable_diarization}"
+        # Day 18 Scam Intent Detection Toggle
+        enable_intent = st.toggle(
+            "🛡️ Scan Speech for Scam / Extortion Keywords (Day 18 Offline STT)",
+            value=False,
+            key="enable_intent_toggle",
+            help="Runs offline speech-to-text on borderline/high-risk clips to detect scam phrases (Digital Arrest, CBI, OTP, UPI, etc.)."
+        )
+
+        current_audio_key = f"{active_filename}_{len(active_audio_bytes)}_{audio_lang}_{simulate_amr}_{enable_diarization}_{enable_intent}"
         if st.session_state.get("last_analyzed_key") != current_audio_key:
             st.session_state.pop("day7_result", None)
             st.session_state.pop("day17_output", None)
@@ -1126,6 +1137,12 @@ if view_selection == t["nav_single"]:
                                 simulate_amr=simulate_amr,
                                 enable_diarization=enable_diarization,
                             )
+                            if enable_intent and hasattr(engine, "apply_intent_fusion"):
+                                for sp_k, sp_res in d17_out.get("results", {}).items():
+                                    sp_path = d17_out.get("tracks", {}).get(sp_k, str(file_path))
+                                    d17_out["results"][sp_k] = engine.apply_intent_fusion(
+                                        sp_path, sp_res, force_stt=False
+                                    )
                             st.session_state["day17_output"] = d17_out
                             first_key = list(d17_out.get("results", {}).keys())[0]
                             st.session_state["day7_result"] = d17_out["results"][first_key]
@@ -1141,6 +1158,11 @@ if view_selection == t["nav_single"]:
                                     result = engine.predict(str(file_path), language=audio_lang.lower())
                                 except TypeError:
                                     result = engine.predict(str(file_path))
+
+                            if enable_intent and hasattr(engine, "apply_intent_fusion"):
+                                result = engine.apply_intent_fusion(
+                                    str(file_path), result, force_stt=False
+                                )
 
                             st.session_state["day7_result"] = result
                             st.session_state["day17_output"] = {
@@ -1171,7 +1193,7 @@ if view_selection == t["nav_single"]:
         st.session_state.pop("last_analyzed_key", None)
         st.session_state.pop("day10_v1_meta", None)
 
-    # Render Day 7 Single Results + Day 17 Provenance & Diarization + Day 16 Integrity + Day 10 Forensic Dossier
+    # Render Day 7 Single Results + Day 18 Intent + Day 17 Provenance & Diarization + Day 16 Integrity + Day 10 Forensic Dossier
     if (
         active_audio_bytes is not None
         and "day17_output" in st.session_state
@@ -1263,7 +1285,14 @@ if view_selection == t["nav_single"]:
         verdict = str(res.get("verdict", "UNCERTAIN")).upper()
         shap_features = res.get("top_shap_features", [])
 
-        if "REAL" in verdict or synth_pct <= 35.0:
+        if "SUSPICIOUS_THREAT" in verdict:
+            badge_html = f'<div class="triage-badge-uncertain">🚨 SUSPICIOUS_THREAT — SCAM INTENT ESCALATION</div>'
+            primary_rationale = t["rationale_unc"]
+            secondary_rationale = t["rationale_unc_ml"] if st.session_state.lang == "en" else t["rationale_unc"]
+            conf_band_text = "Borderline / Threat Escalated"
+            meter_val_bg = "#F59E0B"
+            meter_val_text = f"{synth_pct:.1f}% Risk (Threat)"
+        elif "REAL" in verdict or synth_pct <= 35.0:
             badge_html = f'<div class="triage-badge-real">{t["verdict_real_badge"]}</div>'
             primary_rationale = t["rationale_real"]
             secondary_rationale = t["rationale_real_ml"] if st.session_state.lang == "en" else t["rationale_real"]
@@ -1291,6 +1320,34 @@ if view_selection == t["nav_single"]:
         )
 
         st.markdown(badge_html, unsafe_allow_html=True)
+
+        # --- Day 18: Multimodal Scam Intent & Trigger Words Card ---
+        intent_info = res.get("intent_analysis")
+        if intent_info:
+            matched_kws = intent_info.get("matched_keywords", [])
+            if intent_info.get("escalated_to_threat"):
+                st.markdown(
+                    f"""<div class="triage-badge-uncertain" style="text-align:left; font-size:1.05rem !important;">
+                        🚨 <strong>SUSPICIOUS_THREAT — Escalated by Scam Intent</strong><br>
+                        <span style="font-size:0.95rem; font-weight:500;">
+                            {intent_info.get("warning_en", "")}<br>
+                            {intent_info.get("warning_ml", "")}
+                        </span><br>
+                        <span style="font-size:0.88rem; opacity:0.9;">
+                            Composite Risk: <strong>{intent_info.get("risk_final", 0.0)*100:.1f}%</strong>
+                            (0.7×{intent_info.get("p_synth", 0.0):.2f} + 0.3×{intent_info.get("p_intent", 0.0):.2f})
+                            | STT: {intent_info.get("stt_backend", "-")}
+                        </span>
+                    </div>""",
+                    unsafe_allow_html=True,
+                )
+            elif matched_kws:
+                st.warning(f"Keywords detected: {', '.join(matched_kws)} — {intent_info.get('warning_en', '')}")
+            else:
+                st.markdown(
+                    f"""<div class="quality-badge">🛡️ Scam Intent Check Complete — No extortion keywords detected (Composite Risk: <strong>{intent_info.get("risk_final", 0.0)*100:.1f}%</strong> | STT: {intent_info.get("stt_backend", "-")})</div>""",
+                    unsafe_allow_html=True,
+                )
 
         # --- Day 16: High-Contrast Audio Integrity Alert Banner ---
         integrity = res.get("acoustic_integrity", {})
