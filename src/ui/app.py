@@ -5,9 +5,11 @@ Location: src/ui/app.py
 Accessibility: WCAG 2.1 AA Compliant (Light & Dark Mode Adaptive, 18px+ typography)
 Multilingual: English / Malayalam Interface
 Phase 3 Milestones: Day 10 (BSA / Section 65B Dossier), Day 11 (Senior Usability Audit),
-                    and Day 16 (Telephony Codec Sandbox & Audio Laundering Detector)
+                    Day 16 (Telephony Codec Sandbox & Audio Laundering Detector),
+                    and Day 17 (C2PA / Watermark Provenance Reader & Multi-Speaker Diarization)
 Includes:
   - View 1: Single Audio Verification (3-Zone Triage, Live Score Meter Badge, AMR-NB Toggle,
+              Multi-Speaker Diarization Toggle & Speaker A/B Selector, Provenance Header Scan,
               Integrity Alert Banner, Clean vs. 8 kHz Comparison, Layman Biometrics, SHAP, PDF/JSON Dossier)
   - View 2: Side-by-Side Dual Comparison (Relative Differential Triage, Divergence Chart, Delta Table, PDF/JSON Dossier)
   - View 3: Live Call Tracker (3 Distinct Operating Modes:
@@ -453,7 +455,7 @@ button[data-baseweb="tab"] div p {{
     background-color: var(--card-bg) !important;
 }}
 
-/* Action & Download Buttons (Explicitly Overrides Inner p/div/span Text Color) */
+/* Action & Download Buttons */
 div.stButton > button:first-child {{
     font-size: 19px !important;
     font-weight: 700 !important;
@@ -731,7 +733,7 @@ TRANSLATIONS = {
     "en": {
         "app_title": "VoxTrace",
         "tagline": "AI Voice Scam Detection System",
-        "badge_engine_ready": "🟢 Engine: Multilingual-Ready (v2.6 Day-16)",
+        "badge_engine_ready": "🟢 Engine: Multilingual-Ready (v2.7 Day-17)",
         "sidebar_header": "Navigation",
         "nav_single": "1. Single Audio Verification",
         "nav_compare": "2. Side-by-Side Comparison",
@@ -814,7 +816,7 @@ TRANSLATIONS = {
     "ml": {
         "app_title": "വോക്സ്ട്രേസ് (VoxTrace)",
         "tagline": "AI വോയ്‌സ് തട്ടിപ്പ് തടയൽ സംവിധാനം",
-        "badge_engine_ready": "🟢 സിസ്റ്റം സജ്ജമാണ് (v2.6 Day-16)",
+        "badge_engine_ready": "🟢 സിസ്റ്റം സജ്ജമാണ് (v2.7 Day-17)",
         "sidebar_header": "മെനു (Navigation)",
         "nav_single": "1. ഒറ്റ ശബ്ദ പരിശോധന",
         "nav_compare": "2. രണ്ടു ശബ്ദങ്ങൾ തമ്മിലുള്ള താരതമ്യം",
@@ -992,7 +994,7 @@ render_usability_feedback_widget(lang=st.session_state.lang, theme_name=st.sessi
 render_senior_quick_guide(lang=st.session_state.lang, is_dark=(st.session_state.theme_mode == "Dark"))
 
 # =====================================================================
-# VIEW 1: Single Audio Verification (Day 7 + Day 10 + Day 16 Sandbox)
+# VIEW 1: Single Audio Verification (Day 7 + Day 10 + Day 16 + Day 17)
 # =====================================================================
 if view_selection == t["nav_single"]:
     st.subheader(t["single_heading"])
@@ -1024,9 +1026,10 @@ if view_selection == t["nav_single"]:
         else:
             st.warning("⚠️ `st.audio_input` requires Streamlit >= 1.40. Please update via `pip install --upgrade streamlit`.")
 
-    # Audio Playback, Pre-Check & Day 16 Controls
+    # Audio Playback, Pre-Check, Day 16 & Day 17 Controls
     current_audio_key = None
     simulate_amr = False
+    enable_diarization = False
 
     if active_audio_bytes is not None:
         file_path = UPLOAD_DIR / active_filename
@@ -1069,17 +1072,27 @@ if view_selection == t["nav_single"]:
             help="Routes audio to the dedicated acoustic expert model to ensure maximum forensic precision."
         )
 
-        # Day 16: Simulate Phone Call Quality (8 kHz AMR-NB) Test Switch
-        simulate_amr = st.toggle(
-            "📞 Simulate Phone Call Quality (8 kHz AMR-NB)",
-            value=False,
-            key="simulate_amr_toggle",
-            help="Applies 300 Hz–3400 Hz PSTN bandpass and 8 kHz narrowband cellular compression before analysis."
-        )
+        # Day 16 & Day 17 Control Row
+        ctrl_col1, ctrl_col2 = st.columns(2)
+        with ctrl_col1:
+            simulate_amr = st.toggle(
+                "📞 Simulate Phone Call Quality (8 kHz AMR-NB)",
+                value=False,
+                key="simulate_amr_toggle",
+                help="Applies 300 Hz–3400 Hz PSTN bandpass and 8 kHz narrowband cellular compression before analysis."
+            )
+        with ctrl_col2:
+            enable_diarization = st.toggle(
+                "👥 Split Multi-Speaker Call (Speaker A / Speaker B)",
+                value=False,
+                key="enable_diarization_toggle",
+                help="Day 17: Uses lightweight VAD + acoustic clustering to analyze each speaker independently."
+            )
 
-        current_audio_key = f"{active_filename}_{len(active_audio_bytes)}_{audio_lang}_{simulate_amr}"
+        current_audio_key = f"{active_filename}_{len(active_audio_bytes)}_{audio_lang}_{simulate_amr}_{enable_diarization}"
         if st.session_state.get("last_analyzed_key") != current_audio_key:
             st.session_state.pop("day7_result", None)
+            st.session_state.pop("day17_output", None)
             st.session_state.pop("day10_v1_meta", None)
 
         # Forensic Analysis Trigger Button
@@ -1093,7 +1106,12 @@ if view_selection == t["nav_single"]:
                 st.error(f"Model file not found at `{active_model}`. Please ensure the model package is saved.")
             else:
                 try:
-                    with st.spinner(f"Running integrity check, extracting features & running {audio_lang} forensic inference..."):
+                    spinner_msg = (
+                        f"Scanning provenance headers, splitting speakers & running {audio_lang} forensic inference..."
+                        if enable_diarization
+                        else f"Scanning provenance headers, running integrity check & {audio_lang} forensic inference..."
+                    )
+                    with st.spinner(spinner_msg):
                         from src.ml.inference import ForensicInferenceEngine
 
                         try:
@@ -1101,19 +1119,39 @@ if view_selection == t["nav_single"]:
                         except Exception:
                             engine = ForensicInferenceEngine()
 
-                        try:
-                            result = engine.predict(
+                        if hasattr(engine, "analyze_with_provenance_and_diarization"):
+                            d17_out = engine.analyze_with_provenance_and_diarization(
                                 str(file_path),
                                 language=audio_lang.lower(),
                                 simulate_amr=simulate_amr,
+                                enable_diarization=enable_diarization,
                             )
-                        except TypeError:
+                            st.session_state["day17_output"] = d17_out
+                            first_key = list(d17_out.get("results", {}).keys())[0]
+                            st.session_state["day7_result"] = d17_out["results"][first_key]
+                        else:
                             try:
-                                result = engine.predict(str(file_path), language=audio_lang.lower())
+                                result = engine.predict(
+                                    str(file_path),
+                                    language=audio_lang.lower(),
+                                    simulate_amr=simulate_amr,
+                                )
                             except TypeError:
-                                result = engine.predict(str(file_path))
+                                try:
+                                    result = engine.predict(str(file_path), language=audio_lang.lower())
+                                except TypeError:
+                                    result = engine.predict(str(file_path))
 
-                        st.session_state["day7_result"] = result
+                            st.session_state["day7_result"] = result
+                            st.session_state["day17_output"] = {
+                                "provenance": result.get("provenance", {"status": "unavailable", "provenance_flags": []}),
+                                "mode": "single",
+                                "num_speakers_detected": 1,
+                                "segments": [],
+                                "tracks": {},
+                                "results": {"Full Audio": result},
+                            }
+
                         st.session_state["last_analyzed_key"] = current_audio_key
                         st.session_state["day7_file"] = active_filename
                         if REPORT_GEN_AVAILABLE:
@@ -1129,17 +1167,78 @@ if view_selection == t["nav_single"]:
                     st.exception(e)
     else:
         st.session_state.pop("day7_result", None)
+        st.session_state.pop("day17_output", None)
         st.session_state.pop("last_analyzed_key", None)
         st.session_state.pop("day10_v1_meta", None)
 
-    # Render Day 7 Single Results + Day 16 Integrity & Comparison + Day 10 Forensic Dossier
+    # Render Day 7 Single Results + Day 17 Provenance & Diarization + Day 16 Integrity + Day 10 Forensic Dossier
     if (
         active_audio_bytes is not None
-        and "day7_result" in st.session_state
+        and "day17_output" in st.session_state
         and st.session_state.get("last_analyzed_key") == current_audio_key
     ):
-        res = st.session_state["day7_result"]
+        d17_out = st.session_state["day17_output"]
+        provenance = d17_out.get("provenance", {})
         file_analyzed = st.session_state.get("day7_file", active_filename)
+
+        st.markdown("---")
+        st.subheader(f"🛡️ {t['results_heading']}")
+
+        # --- DAY 17: METADATA & C2PA / WATERMARK PROVENANCE INSPECTION ---
+        prov_flags = provenance.get("provenance_flags", [])
+        if provenance.get("has_provenance_signal"):
+            st.markdown(
+                f"""<div class="warning-badge">⚠️ Provenance Signal Detected: <strong>{' | '.join(prov_flags)}</strong></div>""",
+                unsafe_allow_html=True,
+            )
+        elif provenance.get("status") == "ok":
+            st.markdown(
+                """<div class="quality-badge">🔍 Provenance Header Scan Complete — No C2PA manifest or known AI generator tags detected.</div>""",
+                unsafe_allow_html=True,
+            )
+
+        with st.expander("🔍 Metadata & C2PA / Watermark Provenance Inspection (Day 17)", expanded=False):
+            st.json(provenance)
+
+        # --- DAY 17: MULTI-SPEAKER DIARIZATION OVERVIEW & SELECTOR ---
+        selected_speaker = "Full Audio"
+        if d17_out.get("diarization_error"):
+            st.warning(f"⚠️ Diarization notice: {d17_out['diarization_error']} — Showing full audio result.")
+
+        if d17_out.get("mode") == "diarized" and len(d17_out.get("results", {})) > 0:
+            st.markdown("### 👥 Multi-Speaker Diarization Summary")
+            summary_rows = []
+            for sp_label, sp_res in d17_out["results"].items():
+                sp_probs = sp_res.get("probabilities", {})
+                sp_synth = sp_probs.get("SYNTHETIC", sp_res.get("synthetic_probability", 0.0))
+                sp_synth_pct = sp_synth * 100.0 if sp_synth <= 1.0 else float(sp_synth)
+                summary_rows.append({
+                    "Speaker": sp_label,
+                    "Verdict": sp_res.get("verdict", "UNCERTAIN"),
+                    "Synthetic Risk (%)": f"{sp_synth_pct:.1f}%",
+                    "Confidence (%)": f"{float(sp_res.get('confidence', 0.0)):.1f}%",
+                })
+            st.dataframe(pd.DataFrame(summary_rows), use_container_width=True, hide_index=True)
+
+            if d17_out.get("segments"):
+                with st.expander("🕒 Detected Speaker Segments & Timestamps", expanded=True):
+                    st.dataframe(pd.DataFrame(d17_out["segments"]), use_container_width=True, hide_index=True)
+
+            speaker_options = list(d17_out["results"].keys())
+            selected_speaker = st.radio(
+                "Select Speaker to Inspect in Full Detail:",
+                options=speaker_options,
+                horizontal=True,
+                key="day17_selected_speaker",
+            )
+            track_path = d17_out.get("tracks", {}).get(selected_speaker)
+            if track_path and os.path.exists(track_path):
+                st.audio(track_path)
+                st.caption(f"Currently inspecting isolated track: `{selected_speaker}`")
+
+            res = d17_out["results"][selected_speaker]
+        else:
+            res = d17_out.get("results", {}).get("Full Audio", st.session_state.get("day7_result", {}))
 
         probs = res.get("probabilities", {})
         if "SYNTHETIC" in probs:
@@ -1186,10 +1285,10 @@ if view_selection == t["nav_single"]:
             meter_val_bg = "#F59E0B"
             meter_val_text = f"{synth_pct:.1f}% Risk (Uncertain)"
 
-        st.markdown("---")
-        st.subheader(f"🛡️ {t['results_heading']}")
         mode_tag = "8 kHz AMR-NB Simulated" if res.get("amr_simulated") else "Original Upload"
-        st.caption(f"Verified Clip: `{file_analyzed}` | Mode: **{mode_tag}** | Triage Protocol: Dynamic 3-Zone (0.35 / 0.65)")
+        st.caption(
+            f"Verified Clip: `{file_analyzed}` | Speaker: **{selected_speaker}** | Mode: **{mode_tag}** | Triage Protocol: Dynamic 3-Zone (0.35 / 0.65)"
+        )
 
         st.markdown(badge_html, unsafe_allow_html=True)
 
@@ -1333,8 +1432,12 @@ if view_selection == t["nav_single"]:
                 TRANSLATIONS["en"]["rationale_synth_ml"] if synth_pct >= 65.0 else TRANSLATIONS["en"]["rationale_unc_ml"]
             )
 
+            report_filename_label = (
+                f"{file_analyzed} [{selected_speaker}]" if selected_speaker != "Full Audio" else file_analyzed
+            )
+
             pdf_bytes_v1 = generate_forensic_pdf(
-                filename=file_analyzed,
+                filename=report_filename_label,
                 sha256_hash=v1_meta["sha256"],
                 p_synth=synth_pct / 100.0,
                 metrics=raw_feats_v1,
@@ -1347,7 +1450,7 @@ if view_selection == t["nav_single"]:
             )
 
             json_str_v1 = generate_forensic_json(
-                filename=file_analyzed,
+                filename=report_filename_label,
                 sha256_hash=v1_meta["sha256"],
                 p_synth=synth_pct / 100.0,
                 metrics=raw_feats_v1,

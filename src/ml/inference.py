@@ -3,7 +3,8 @@ VoxTrace Dual & Single Audio Forensic Inference Engine
 Location: src/ml/inference.py
 Architecture: Language-Routed Forensic Mixture-of-Experts (English 80k + Malayalam Expert)
 Capabilities: Single-clip 3-Zone Triage, SHAP Explainability, Side-by-Side Dual Analysis,
-              and Day 16 Telephony Codec Sandbox & Audio Laundering Detection
+              Day 16 Telephony Codec Sandbox & Audio Laundering Detection,
+              and Day 17 C2PA / Watermark Provenance Reader & Multi-Speaker Diarization
 """
 
 import os
@@ -25,6 +26,21 @@ from src.core.config import (
     DEFAULT_DECISION_THRESHOLD,
     TRIAGE_THRESHOLDS,
 )
+
+# Day 17 Safe Imports (won't crash if modules are still being created)
+try:
+    from src.core.provenance_reader import inspect_provenance
+    PROVENANCE_AVAILABLE = True
+except Exception as _prov_err:
+    PROVENANCE_AVAILABLE = False
+    PROVENANCE_IMPORT_ERROR = str(_prov_err)
+
+try:
+    from src.core.diarizer import diarize_speakers
+    DIARIZER_AVAILABLE = True
+except Exception as _diar_err:
+    DIARIZER_AVAILABLE = False
+    DIARIZER_IMPORT_ERROR = str(_diar_err)
 
 MALAYALAM_MODEL_PATH = Path(MODEL_PATH).parent / "forensic_model_malayalam.joblib"
 
@@ -282,6 +298,129 @@ class ForensicInferenceEngine:
         result["acoustic_integrity"] = integrity
         result["amr_simulated"] = simulate_amr
         return result
+
+    def analyze_with_provenance_and_diarization(
+        self,
+        file_path: str,
+        language: str = "english",
+        simulate_amr: bool = False,
+        enable_diarization: bool = False,
+    ) -> dict:
+        """
+        Day 17 Unified Pipeline Wrapper:
+        1) Scans file headers & frequency bands for C2PA manifests / watermark signatures
+           prior to ML feature extraction.
+        2) Optionally splits multi-speaker recordings into Speaker A and Speaker B tracks
+           and scores each speaker independently using self.predict(...).
+        """
+        # 1. Provenance & Watermark Inspection
+        if PROVENANCE_AVAILABLE:
+            try:
+                provenance = inspect_provenance(file_path)
+            except Exception as e:
+                provenance = {
+                    "status": "error",
+                    "error": str(e),
+                    "has_provenance_signal": False,
+                    "provenance_flags": [],
+                }
+        else:
+            provenance = {
+                "status": "unavailable",
+                "error": f"provenance_reader module unavailable: {PROVENANCE_IMPORT_ERROR}",
+                "has_provenance_signal": False,
+                "provenance_flags": [],
+            }
+
+        # 2. Single-Speaker Path (Default / Non-Breaking)
+        if not enable_diarization:
+            result = self.predict(
+                file_path,
+                language=language,
+                simulate_amr=simulate_amr,
+            )
+            result["provenance"] = provenance
+            return {
+                "provenance": provenance,
+                "mode": "single",
+                "num_speakers_detected": 1,
+                "segments": [],
+                "tracks": {},
+                "results": {"Full Audio": result},
+            }
+
+        # 3. Multi-Speaker Diarization Path
+        if not DIARIZER_AVAILABLE:
+            result = self.predict(
+                file_path,
+                language=language,
+                simulate_amr=simulate_amr,
+            )
+            result["provenance"] = provenance
+            return {
+                "provenance": provenance,
+                "mode": "single",
+                "num_speakers_detected": 1,
+                "segments": [],
+                "tracks": {},
+                "diarization_error": f"diarizer module unavailable: {DIARIZER_IMPORT_ERROR}",
+                "results": {"Full Audio": result},
+            }
+
+        try:
+            diar = diarize_speakers(file_path)
+        except Exception as e:
+            result = self.predict(
+                file_path,
+                language=language,
+                simulate_amr=simulate_amr,
+            )
+            result["provenance"] = provenance
+            return {
+                "provenance": provenance,
+                "mode": "single",
+                "num_speakers_detected": 1,
+                "segments": [],
+                "tracks": {},
+                "diarization_error": str(e),
+                "results": {"Full Audio": result},
+            }
+
+        if diar.get("status") != "ok" or not diar.get("tracks"):
+            result = self.predict(
+                file_path,
+                language=language,
+                simulate_amr=simulate_amr,
+            )
+            result["provenance"] = provenance
+            return {
+                "provenance": provenance,
+                "mode": "single",
+                "num_speakers_detected": 1,
+                "segments": [],
+                "tracks": {},
+                "diarization_error": diar.get("error", "No speaker tracks produced."),
+                "results": {"Full Audio": result},
+            }
+
+        speaker_results = {}
+        for speaker_label, track_path in diar.get("tracks", {}).items():
+            sp_res = self.predict(
+                track_path,
+                language=language,
+                simulate_amr=simulate_amr,
+            )
+            sp_res["provenance"] = provenance
+            speaker_results[speaker_label] = sp_res
+
+        return {
+            "provenance": provenance,
+            "mode": "diarized",
+            "num_speakers_detected": diar.get("num_speakers_detected", len(speaker_results)),
+            "segments": diar.get("segments", []),
+            "tracks": diar.get("tracks", {}),
+            "results": speaker_results,
+        }
 
     def compare_audios(self, file_a: str, file_b: str, language: str = "english") -> dict:
         """
