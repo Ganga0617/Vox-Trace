@@ -54,6 +54,7 @@ class ForensicMonitorService : Service() {
     }
 
     private var streamManager: LiveAudioStreamManager? = null
+    private var lastOverlayThreatState: Boolean? = null
 
     override fun onCreate() {
         super.onCreate()
@@ -70,8 +71,10 @@ class ForensicMonitorService : Service() {
             }
             ACTION_START, null -> {
                 if (isRunning.compareAndSet(false, true)) {
-                    Log.i(TAG, "Starting Foreground Service + Day 21 ONNX Audio Stream.")
+                    Log.i(TAG, "Starting Foreground Service + ONNX Audio Stream + Floating Overlay.")
                     promoteToForeground()
+                    lastOverlayThreatState = null
+                    FloatingOverlayService.showSafe(applicationContext)
                     startLiveAudioPipeline()
                 } else {
                     streamManager?.activeLanguage = activeLanguage
@@ -87,6 +90,18 @@ class ForensicMonitorService : Service() {
             activeLanguage = ForensicMonitorService.activeLanguage
             onScoreUpdate = { update ->
                 liveListener?.invoke(update)
+
+                // Day 22: Trigger floating overlay based on smoothed synthetic risk
+                if (!update.isSilent) {
+                    val isThreat = update.smoothedProbability >= FloatingOverlayService.THREAT_THRESHOLD
+                    if (isThreat) {
+                        lastOverlayThreatState = true
+                        FloatingOverlayService.showThreat(applicationContext, update.smoothedProbability)
+                    } else if (lastOverlayThreatState != false) {
+                        lastOverlayThreatState = false
+                        FloatingOverlayService.showSafe(applicationContext)
+                    }
+                }
             }
             start()
         }
@@ -139,8 +154,10 @@ class ForensicMonitorService : Service() {
 
     private fun teardownAndStop() {
         isRunning.set(false)
+        lastOverlayThreatState = null
         streamManager?.stop()
         streamManager = null
+        FloatingOverlayService.hide(applicationContext)
 
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.N) {
             stopForeground(STOP_FOREGROUND_REMOVE)
@@ -148,7 +165,7 @@ class ForensicMonitorService : Service() {
             @Suppress("DEPRECATION")
             stopForeground(true)
         }
-        Log.i(TAG, "Foreground notification removed. Calling stopSelf().")
+        Log.i(TAG, "Foreground notification & overlay removed. Calling stopSelf().")
         stopSelf()
     }
 

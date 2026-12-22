@@ -85,4 +85,47 @@
         android:textSize="16sp"
         android:textStyle="bold" />
 
+    <!-- Day 22 Overlay Simulation Buttons (3-second delay to switch to dialer) -->
+    <LinearLayout
+        android:layout_width="match_parent"
+        android:layout_height="wrap_content"
+        android:layout_marginTop="16dp"
+        android:orientation="horizontal">
+
+        <Button
+            android:id="@+id/btnTestSafeOverlay"
+            android:layout_width="0dp"
+            android:layout_height="52dp"
+            android:layout_marginEnd="6dp"
+            android:layout_weight="1"
+            android:backgroundTint="#15803D"
+            android:text="🟢 Test Safe"
+            android:textAllCaps="false"
+            android:textColor="#FFFFFF"
+            android:textSize="14sp"
+            android:textStyle="bold" />
+
+        <Button
+            android:id="@+id/btnTestThreatOverlay"
+            android:layout_width="0dp"
+            android:layout_height="52dp"
+            android:layout_marginStart="6dp"
+            android:layout_weight="1"
+            android:backgroundTint="#B91C1C"
+            android:text="🔴 Test Threat"
+            android:textAllCaps="false"
+            android:textColor="#FFFFFF"
+            android:textSize="14sp"
+            android:textStyle="bold" />
+    </LinearLayout>
+
+    <TextView
+        android:layout_width="match_parent"
+        android:layout_height="wrap_content"
+        android:layout_marginTop="8dp"
+        android:gravity="center"
+        android:text="Tip: Tap Test Threat, then open your Phone Dialer within 3 seconds."
+        android:textColor="#64748B"
+        android:textSize="13sp" />
+
 </LinearLayout>

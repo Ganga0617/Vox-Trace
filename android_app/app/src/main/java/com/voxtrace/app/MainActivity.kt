@@ -1,13 +1,19 @@
 package com.voxtrace.app
 
 import android.Manifest
+import android.content.Intent
 import android.content.pm.PackageManager
 import android.graphics.Color
+import android.net.Uri
 import android.os.Build
 import android.os.Bundle
+import android.os.Handler
+import android.os.Looper
+import android.provider.Settings
 import android.widget.Button
 import android.widget.LinearLayout
 import android.widget.TextView
+import android.widget.Toast
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.appcompat.app.AppCompatActivity
 import androidx.core.content.ContextCompat
@@ -15,6 +21,7 @@ import androidx.core.content.ContextCompat
 class MainActivity : AppCompatActivity() {
 
     private var isMonitoring = false
+    private val mainHandler = Handler(Looper.getMainLooper())
 
     private val requestNotificationPermission =
         registerForActivityResult(ActivityResultContracts.RequestPermission()) { /* Handled gracefully */ }
@@ -37,6 +44,8 @@ class MainActivity : AppCompatActivity() {
         val btnModelEn = findViewById<Button>(R.id.btnModelEn)
         val btnModelMl = findViewById<Button>(R.id.btnModelMl)
         val btnToggleLive = findViewById<Button>(R.id.btnToggleLive)
+        val btnTestSafeOverlay = findViewById<Button>(R.id.btnTestSafeOverlay)
+        val btnTestThreatOverlay = findViewById<Button>(R.id.btnTestThreatOverlay)
 
         btnModelEn.setOnClickListener {
             ForensicMonitorService.activeLanguage = "english"
@@ -72,6 +81,23 @@ class MainActivity : AppCompatActivity() {
             }
         }
 
+        // Approved Suggestion 4: 3-second delayed overlay test buttons
+        btnTestSafeOverlay.setOnClickListener {
+            if (!ensureOverlayPermission()) return@setOnClickListener
+            Toast.makeText(this, "Safe shield in 3s — switch to Dialer!", Toast.LENGTH_SHORT).show()
+            mainHandler.postDelayed({
+                FloatingOverlayService.showSafe(applicationContext)
+            }, 3_000L)
+        }
+
+        btnTestThreatOverlay.setOnClickListener {
+            if (!ensureOverlayPermission()) return@setOnClickListener
+            Toast.makeText(this, "Threat alert in 3s — switch to Dialer!", Toast.LENGTH_SHORT).show()
+            mainHandler.postDelayed({
+                FloatingOverlayService.showThreat(applicationContext, 0.88f)
+            }, 3_000L)
+        }
+
         ForensicMonitorService.liveListener = { update ->
             runOnUiThread {
                 if (update.isSilent) {
@@ -96,7 +122,20 @@ class MainActivity : AppCompatActivity() {
         CallStateReceiver.registerListener(this)
     }
 
+    private fun ensureOverlayPermission(): Boolean {
+        if (Settings.canDrawOverlays(this)) return true
+        Toast.makeText(this, "Enable 'Display over other apps' for VoxTrace", Toast.LENGTH_LONG).show()
+        startActivity(
+            Intent(
+                Settings.ACTION_MANAGE_OVERLAY_PERMISSION,
+                Uri.parse("package:$packageName")
+            )
+        )
+        return false
+    }
+
     override fun onDestroy() {
+        mainHandler.removeCallbacksAndMessages(null)
         ForensicMonitorService.liveListener = null
         CallStateReceiver.unregisterListener(this)
         super.onDestroy()
