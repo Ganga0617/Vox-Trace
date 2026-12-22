@@ -10,30 +10,79 @@
     <TextView
         android:layout_width="wrap_content"
         android:layout_height="wrap_content"
-        android:text="VoxTrace Dashboard"
+        android:text="🛡️ VoxTrace Live Monitor"
         android:textColor="#0F172A"
-        android:textSize="26sp"
+        android:textSize="24sp"
         android:textStyle="bold" />
 
-    <TextView
+    <!-- Live Status Card -->
+    <LinearLayout
+        android:id="@+id/cardLiveStatus"
         android:layout_width="match_parent"
         android:layout_height="wrap_content"
-        android:layout_marginTop="12dp"
-        android:background="#DCFCE7"
-        android:gravity="center"
-        android:padding="16dp"
-        android:text="All 3 Protection Permissions Active\nOn-Device • Zero Cloud Upload"
-        android:textColor="#166534"
-        android:textSize="16sp"
-        android:textStyle="bold" />
+        android:layout_marginTop="20dp"
+        android:background="#E2E8F0"
+        android:orientation="vertical"
+        android:padding="18dp">
 
-    <TextView
+        <TextView
+            android:id="@+id/tvLiveVerdict"
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:gravity="center"
+            android:text="Standby — Ready"
+            android:textColor="#1E293B"
+            android:textSize="20sp"
+            android:textStyle="bold" />
+
+        <TextView
+            android:id="@+id/tvLiveMetrics"
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:layout_marginTop="8dp"
+            android:gravity="center"
+            android:text="Risk: -- | Inference: -- ms"
+            android:textColor="#475569"
+            android:textSize="15sp" />
+    </LinearLayout>
+
+    <!-- Model Language Switch -->
+    <LinearLayout
         android:layout_width="match_parent"
         android:layout_height="wrap_content"
         android:layout_marginTop="16dp"
-        android:gravity="center"
-        android:text="Status: Standby (Low Battery Drain)\nReady for Day 20 In-Call Monitoring"
-        android:textColor="#475569"
-        android:textSize="15sp" />
+        android:orientation="horizontal">
+
+        <Button
+            android:id="@+id/btnModelEn"
+            android:layout_width="0dp"
+            android:layout_height="48dp"
+            android:layout_marginEnd="6dp"
+            android:layout_weight="1"
+            android:backgroundTint="#2563EB"
+            android:text="English Model"
+            android:textColor="#FFFFFF" />
+
+        <Button
+            android:id="@+id/btnModelMl"
+            android:layout_width="0dp"
+            android:layout_height="48dp"
+            android:layout_marginStart="6dp"
+            android:layout_weight="1"
+            android:backgroundTint="#CBD5E1"
+            android:text="Malayalam"
+            android:textColor="#0F172A" />
+    </LinearLayout>
+
+    <Button
+        android:id="@+id/btnToggleLive"
+        android:layout_width="match_parent"
+        android:layout_height="56dp"
+        android:layout_marginTop="20dp"
+        android:backgroundTint="#16A34A"
+        android:text="▶ Start Live Mic Test"
+        android:textColor="#FFFFFF"
+        android:textSize="16sp"
+        android:textStyle="bold" />
 
 </LinearLayout>

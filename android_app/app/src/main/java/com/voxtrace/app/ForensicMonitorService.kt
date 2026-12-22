@@ -12,8 +12,8 @@ import android.os.Build
 import android.os.IBinder
 import android.util.Log
 import androidx.core.app.NotificationCompat
-import java.util.concurrent.ExecutorService
-import java.util.concurrent.Executors
+import com.voxtrace.app.audio.LiveAudioStreamManager
+import com.voxtrace.app.audio.LiveScoreUpdate
 import java.util.concurrent.atomic.AtomicBoolean
 
 class ForensicMonitorService : Service() {
@@ -27,6 +27,12 @@ class ForensicMonitorService : Service() {
         const val ACTION_STOP = "com.voxtrace.app.ACTION_STOP_MONITOR"
 
         private val isRunning = AtomicBoolean(false)
+
+        @Volatile
+        var activeLanguage: String = "english"
+
+        @Volatile
+        var liveListener: ((LiveScoreUpdate) -> Unit)? = null
 
         fun startService(context: Context) {
             val intent = Intent(context, ForensicMonitorService::class.java).apply {
@@ -47,7 +53,7 @@ class ForensicMonitorService : Service() {
         }
     }
 
-    private var workerExecutor: ExecutorService? = null
+    private var streamManager: LiveAudioStreamManager? = null
 
     override fun onCreate() {
         super.onCreate()
@@ -64,15 +70,26 @@ class ForensicMonitorService : Service() {
             }
             ACTION_START, null -> {
                 if (isRunning.compareAndSet(false, true)) {
-                    Log.i(TAG, "Starting Foreground Service for active call.")
+                    Log.i(TAG, "Starting Foreground Service + Day 21 ONNX Audio Stream.")
                     promoteToForeground()
-                    startMonitoringThread()
+                    startLiveAudioPipeline()
                 } else {
-                    Log.w(TAG, "Service already running — ignoring duplicate OFFHOOK signal.")
+                    streamManager?.activeLanguage = activeLanguage
+                    Log.w(TAG, "Service already running — ignoring duplicate start signal.")
                 }
             }
         }
         return START_NOT_STICKY
+    }
+
+    private fun startLiveAudioPipeline() {
+        streamManager = LiveAudioStreamManager(applicationContext).apply {
+            activeLanguage = ForensicMonitorService.activeLanguage
+            onScoreUpdate = { update ->
+                liveListener?.invoke(update)
+            }
+            start()
+        }
     }
 
     private fun promoteToForeground() {
@@ -91,9 +108,7 @@ class ForensicMonitorService : Service() {
     private fun buildNotification(): Notification {
         val openAppIntent = Intent(this, MainActivity::class.java)
         val openPendingIntent = PendingIntent.getActivity(
-            this,
-            0,
-            openAppIntent,
+            this, 0, openAppIntent,
             PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
         )
 
@@ -101,9 +116,7 @@ class ForensicMonitorService : Service() {
             action = ACTION_STOP
         }
         val stopPendingIntent = PendingIntent.getService(
-            this,
-            1,
-            stopIntent,
+            this, 1, stopIntent,
             PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
         )
 
@@ -124,34 +137,10 @@ class ForensicMonitorService : Service() {
             .build()
     }
 
-    private fun startMonitoringThread() {
-        workerExecutor = Executors.newSingleThreadExecutor().also { executor ->
-            executor.execute {
-                val threadName = Thread.currentThread().name
-                Log.i(TAG, "Background monitoring thread started: $threadName")
-                try {
-                    // Placeholder heartbeat for Day 21 AudioRecord + ONNX pipeline
-                    while (!Thread.currentThread().isInterrupted && isRunning.get()) {
-                        Log.d(TAG, "Monitoring active call locally... (awaiting Day 21 ONNX stream)")
-                        Thread.sleep(5000)
-                    }
-                } catch (e: InterruptedException) {
-                    Log.i(TAG, "Monitoring thread interrupted cleanly on call end.")
-                    Thread.currentThread().interrupt()
-                } finally {
-                    Log.i(TAG, "Monitoring thread exited: $threadName")
-                }
-            }
-        }
-    }
-
     private fun teardownAndStop() {
         isRunning.set(false)
-        workerExecutor?.let { executor ->
-            executor.shutdownNow()
-            Log.i(TAG, "Executor shutdownNow() invoked — all background threads terminated.")
-        }
-        workerExecutor = null
+        streamManager?.stop()
+        streamManager = null
 
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.N) {
             stopForeground(STOP_FOREGROUND_REMOVE)
@@ -164,7 +153,7 @@ class ForensicMonitorService : Service() {
     }
 
     override fun onDestroy() {
-        if (isRunning.get() || workerExecutor != null) {
+        if (isRunning.get() || streamManager != null) {
             teardownAndStop()
         }
         Log.i(TAG, "Service destroyed cleanly — zero idle battery drain.")
