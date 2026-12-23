@@ -1,131 +1,163 @@
 <?xml version="1.0" encoding="utf-8"?>
-<LinearLayout xmlns:android="http://schemas.android.com/apk/res/android"
+<ScrollView xmlns:android="http://schemas.android.com/apk/res/android"
     android:layout_width="match_parent"
     android:layout_height="match_parent"
     android:background="#F8FAFC"
-    android:gravity="center"
-    android:orientation="vertical"
-    android:padding="24dp">
+    android:fillViewport="true">
 
-    <TextView
-        android:layout_width="wrap_content"
-        android:layout_height="wrap_content"
-        android:text="🛡️ VoxTrace Live Monitor"
-        android:textColor="#0F172A"
-        android:textSize="24sp"
-        android:textStyle="bold" />
-
-    <!-- Live Status Card -->
     <LinearLayout
-        android:id="@+id/cardLiveStatus"
         android:layout_width="match_parent"
         android:layout_height="wrap_content"
-        android:layout_marginTop="20dp"
-        android:background="#E2E8F0"
+        android:gravity="center_horizontal"
         android:orientation="vertical"
-        android:padding="18dp">
+        android:padding="20dp">
 
         <TextView
-            android:id="@+id/tvLiveVerdict"
+            android:layout_width="wrap_content"
+            android:layout_height="wrap_content"
+            android:text="🛡️ VoxTrace Hub"
+            android:textColor="#0F172A"
+            android:textSize="24sp"
+            android:textStyle="bold" />
+
+        <!-- Live Status Card -->
+        <LinearLayout
+            android:id="@+id/cardLiveStatus"
             android:layout_width="match_parent"
             android:layout_height="wrap_content"
-            android:gravity="center"
-            android:text="Standby — Ready"
-            android:textColor="#1E293B"
-            android:textSize="20sp"
+            android:layout_marginTop="16dp"
+            android:background="#E2E8F0"
+            android:orientation="vertical"
+            android:padding="16dp">
+
+            <TextView
+                android:id="@+id/tvLiveVerdict"
+                android:layout_width="match_parent"
+                android:layout_height="wrap_content"
+                android:gravity="center"
+                android:text="Standby — Ready"
+                android:textColor="#1E293B"
+                android:textSize="19sp"
+                android:textStyle="bold" />
+
+            <TextView
+                android:id="@+id/tvLiveMetrics"
+                android:layout_width="match_parent"
+                android:layout_height="wrap_content"
+                android:layout_marginTop="6dp"
+                android:gravity="center"
+                android:text="Risk: -- | Inference: -- ms"
+                android:textColor="#475569"
+                android:textSize="14sp" />
+        </LinearLayout>
+
+        <!-- Day 24 Hub Navigation Buttons (48dp+, EN / ML) -->
+        <Button
+            android:id="@+id/btnNavSingle"
+            android:layout_width="match_parent"
+            android:layout_height="56dp"
+            android:layout_marginTop="16dp"
+            android:backgroundTint="#1E3A8A"
+            android:text="🎙️ Single Audio Check  •  ഓഡിയോ പരിശോധന"
+            android:textAllCaps="false"
+            android:textColor="#FFFFFF"
+            android:textSize="15sp"
             android:textStyle="bold" />
 
-        <TextView
-            android:id="@+id/tvLiveMetrics"
+        <Button
+            android:id="@+id/btnNavDual"
+            android:layout_width="match_parent"
+            android:layout_height="56dp"
+            android:layout_marginTop="10dp"
+            android:backgroundTint="#0F766E"
+            android:text="⚖️ Dual Comparison  •  രണ്ട് ഓഡിയോ താരതമ്യം"
+            android:textAllCaps="false"
+            android:textColor="#FFFFFF"
+            android:textSize="15sp"
+            android:textStyle="bold" />
+
+        <Button
+            android:id="@+id/btnNavVault"
+            android:layout_width="match_parent"
+            android:layout_height="56dp"
+            android:layout_marginTop="10dp"
+            android:backgroundTint="#4338CA"
+            android:text="👪 Family Voice Vault  •  കുടുംബ ശബ്ദ ലോക്കർ"
+            android:textAllCaps="false"
+            android:textColor="#FFFFFF"
+            android:textSize="15sp"
+            android:textStyle="bold" />
+
+        <!-- Model Language Switch -->
+        <LinearLayout
             android:layout_width="match_parent"
             android:layout_height="wrap_content"
-            android:layout_marginTop="8dp"
-            android:gravity="center"
-            android:text="Risk: -- | Inference: -- ms"
-            android:textColor="#475569"
-            android:textSize="15sp" />
-    </LinearLayout>
+            android:layout_marginTop="16dp"
+            android:orientation="horizontal">
 
-    <!-- Model Language Switch -->
-    <LinearLayout
-        android:layout_width="match_parent"
-        android:layout_height="wrap_content"
-        android:layout_marginTop="16dp"
-        android:orientation="horizontal">
+            <Button
+                android:id="@+id/btnModelEn"
+                android:layout_width="0dp"
+                android:layout_height="48dp"
+                android:layout_marginEnd="6dp"
+                android:layout_weight="1"
+                android:backgroundTint="#2563EB"
+                android:text="English Model"
+                android:textColor="#FFFFFF" />
 
-        <Button
-            android:id="@+id/btnModelEn"
-            android:layout_width="0dp"
-            android:layout_height="48dp"
-            android:layout_marginEnd="6dp"
-            android:layout_weight="1"
-            android:backgroundTint="#2563EB"
-            android:text="English Model"
-            android:textColor="#FFFFFF" />
-
-        <Button
-            android:id="@+id/btnModelMl"
-            android:layout_width="0dp"
-            android:layout_height="48dp"
-            android:layout_marginStart="6dp"
-            android:layout_weight="1"
-            android:backgroundTint="#CBD5E1"
-            android:text="Malayalam"
-            android:textColor="#0F172A" />
-    </LinearLayout>
-
-    <Button
-        android:id="@+id/btnToggleLive"
-        android:layout_width="match_parent"
-        android:layout_height="56dp"
-        android:layout_marginTop="20dp"
-        android:backgroundTint="#16A34A"
-        android:text="▶ Start Live Mic Test"
-        android:textColor="#FFFFFF"
-        android:textSize="16sp"
-        android:textStyle="bold" />
-
-    <!-- Day 22 Overlay Simulation Buttons (3-second delay to switch to dialer) -->
-    <LinearLayout
-        android:layout_width="match_parent"
-        android:layout_height="wrap_content"
-        android:layout_marginTop="16dp"
-        android:orientation="horizontal">
+            <Button
+                android:id="@+id/btnModelMl"
+                android:layout_width="0dp"
+                android:layout_height="48dp"
+                android:layout_marginStart="6dp"
+                android:layout_weight="1"
+                android:backgroundTint="#CBD5E1"
+                android:text="Malayalam"
+                android:textColor="#0F172A" />
+        </LinearLayout>
 
         <Button
-            android:id="@+id/btnTestSafeOverlay"
-            android:layout_width="0dp"
+            android:id="@+id/btnToggleLive"
+            android:layout_width="match_parent"
             android:layout_height="52dp"
-            android:layout_marginEnd="6dp"
-            android:layout_weight="1"
-            android:backgroundTint="#15803D"
-            android:text="🟢 Test Safe"
-            android:textAllCaps="false"
+            android:layout_marginTop="14dp"
+            android:backgroundTint="#16A34A"
+            android:text="▶ Start Live Mic Test"
             android:textColor="#FFFFFF"
-            android:textSize="14sp"
+            android:textSize="15sp"
             android:textStyle="bold" />
 
-        <Button
-            android:id="@+id/btnTestThreatOverlay"
-            android:layout_width="0dp"
-            android:layout_height="52dp"
-            android:layout_marginStart="6dp"
-            android:layout_weight="1"
-            android:backgroundTint="#B91C1C"
-            android:text="🔴 Test Threat"
-            android:textAllCaps="false"
-            android:textColor="#FFFFFF"
-            android:textSize="14sp"
-            android:textStyle="bold" />
+        <!-- Day 22 Overlay Simulation Buttons -->
+        <LinearLayout
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:layout_marginTop="12dp"
+            android:orientation="horizontal">
+
+            <Button
+                android:id="@+id/btnTestSafeOverlay"
+                android:layout_width="0dp"
+                android:layout_height="48dp"
+                android:layout_marginEnd="6dp"
+                android:layout_weight="1"
+                android:backgroundTint="#15803D"
+                android:text="🟢 Test Safe"
+                android:textAllCaps="false"
+                android:textColor="#FFFFFF"
+                android:textStyle="bold" />
+
+            <Button
+                android:id="@+id/btnTestThreatOverlay"
+                android:layout_width="0dp"
+                android:layout_height="48dp"
+                android:layout_marginStart="6dp"
+                android:layout_weight="1"
+                android:backgroundTint="#B91C1C"
+                android:text="🔴 Test Threat"
+                android:textAllCaps="false"
+                android:textColor="#FFFFFF"
+                android:textStyle="bold" />
+        </LinearLayout>
+
     </LinearLayout>
-
-    <TextView
-        android:layout_width="match_parent"
-        android:layout_height="wrap_content"
-        android:layout_marginTop="8dp"
-        android:gravity="center"
-        android:text="Tip: Tap Test Threat, then open your Phone Dialer within 3 seconds."
-        android:textColor="#64748B"
-        android:textSize="13sp" />
-
-</LinearLayout>
+</ScrollView>

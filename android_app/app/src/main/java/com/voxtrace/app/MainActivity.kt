@@ -47,6 +47,17 @@ class MainActivity : AppCompatActivity() {
         val btnTestSafeOverlay = findViewById<Button>(R.id.btnTestSafeOverlay)
         val btnTestThreatOverlay = findViewById<Button>(R.id.btnTestThreatOverlay)
 
+        // Day 24 Hub Navigation
+        findViewById<Button>(R.id.btnNavSingle).setOnClickListener {
+            startActivity(Intent(this, SingleAnalyzeActivity::class.java))
+        }
+        findViewById<Button>(R.id.btnNavDual).setOnClickListener {
+            startActivity(Intent(this, DualCompareActivity::class.java))
+        }
+        findViewById<Button>(R.id.btnNavVault).setOnClickListener {
+            startActivity(Intent(this, FamilyVaultActivity::class.java))
+        }
+
         btnModelEn.setOnClickListener {
             ForensicMonitorService.activeLanguage = "english"
             btnModelEn.setBackgroundColor(Color.parseColor("#2563EB"))
@@ -81,7 +92,6 @@ class MainActivity : AppCompatActivity() {
             }
         }
 
-        // Approved Suggestion 4: 3-second delayed overlay test buttons
         btnTestSafeOverlay.setOnClickListener {
             if (!ensureOverlayPermission()) return@setOnClickListener
             Toast.makeText(this, "Safe shield in 3s — switch to Dialer!", Toast.LENGTH_SHORT).show()

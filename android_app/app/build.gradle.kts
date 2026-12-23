@@ -42,6 +42,9 @@ dependencies {
     // Day 21: On-Device ONNX Runtime for Android
     implementation("com.microsoft.onnxruntime:onnxruntime-android:1.20.0")
 
+    // Day 24: Encrypted local storage for Family Voice Vault
+    implementation("androidx.security:security-crypto:1.1.0-alpha06")
+
     testImplementation(libs.junit)
     androidTestImplementation(libs.androidx.espresso.core)
     androidTestImplementation(libs.androidx.junit)

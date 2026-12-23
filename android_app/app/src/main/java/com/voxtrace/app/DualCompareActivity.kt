@@ -1,0 +1,258 @@
+package com.voxtrace.app
+
+import android.annotation.SuppressLint
+import android.graphics.Color
+import android.media.AudioFormat
+import android.media.AudioRecord
+import android.media.MediaRecorder
+import android.net.Uri
+import android.os.Bundle
+import android.view.Gravity
+import android.view.View
+import android.widget.Button
+import android.widget.LinearLayout
+import android.widget.TableLayout
+import android.widget.TableRow
+import android.widget.TextView
+import android.widget.Toast
+import androidx.activity.result.contract.ActivityResultContracts
+import androidx.appcompat.app.AppCompatActivity
+import com.voxtrace.app.audio.AudioDecoder
+import com.voxtrace.app.audio.DecodedAudioClip
+import com.voxtrace.app.audio.FeatureExtractor
+import com.voxtrace.app.ml.OnnxInferenceEngine
+import java.util.concurrent.Executors
+
+class DualCompareActivity : AppCompatActivity() {
+
+    private val worker = Executors.newSingleThreadExecutor()
+    private var blindMode = false
+    private var clipA: DecodedAudioClip? = null
+    private var clipB: DecodedAudioClip? = null
+
+    private lateinit var btnModeLabeled: Button
+    private lateinit var btnModeBlind: Button
+    private lateinit var tvSampleALabel: TextView
+    private lateinit var tvSampleBLabel: TextView
+    private lateinit var tvStatusA: TextView
+    private lateinit var tvStatusB: TextView
+    private lateinit var btnCompareNow: Button
+    private lateinit var layoutCompareResults: LinearLayout
+    private lateinit var tvVerdictA: TextView
+    private lateinit var tvVerdictB: TextView
+    private lateinit var tableDeltaMetrics: TableLayout
+    private lateinit var tvCompareSummary: TextView
+
+    private val pickA = registerForActivityResult(ActivityResultContracts.GetContent()) { uri: Uri? ->
+        if (uri != null) decodeClip(uri, true)
+    }
+    private val pickB = registerForActivityResult(ActivityResultContracts.GetContent()) { uri: Uri? ->
+        if (uri != null) decodeClip(uri, false)
+    }
+
+    override fun onCreate(savedInstanceState: Bundle?) {
+        super.onCreate(savedInstanceState)
+        setContentView(R.layout.activity_dual_compare)
+
+        btnModeLabeled = findViewById(R.id.btnModeLabeled)
+        btnModeBlind = findViewById(R.id.btnModeBlind)
+        tvSampleALabel = findViewById(R.id.tvSampleALabel)
+        tvSampleBLabel = findViewById(R.id.tvSampleBLabel)
+        tvStatusA = findViewById(R.id.tvStatusA)
+        tvStatusB = findViewById(R.id.tvStatusB)
+        btnCompareNow = findViewById(R.id.btnCompareNow)
+        layoutCompareResults = findViewById(R.id.layoutCompareResults)
+        tvVerdictA = findViewById(R.id.tvVerdictA)
+        tvVerdictB = findViewById(R.id.tvVerdictB)
+        tableDeltaMetrics = findViewById(R.id.tableDeltaMetrics)
+        tvCompareSummary = findViewById(R.id.tvCompareSummary)
+
+        btnModeLabeled.setOnClickListener { setMode(false) }
+        btnModeBlind.setOnClickListener { setMode(true) }
+        findViewById<Button>(R.id.btnPickA).setOnClickListener { pickA.launch("audio/*") }
+        findViewById<Button>(R.id.btnPickB).setOnClickListener { pickB.launch("audio/*") }
+        findViewById<Button>(R.id.btnRecA).setOnClickListener { recordThreeSeconds(true) }
+        findViewById<Button>(R.id.btnRecB).setOnClickListener { recordThreeSeconds(false) }
+        btnCompareNow.setOnClickListener { compareClips() }
+    }
+
+    private fun setMode(isBlind: Boolean) {
+        blindMode = isBlind
+        btnModeLabeled.setBackgroundColor(Color.parseColor(if (!isBlind) "#1E3A8A" else "#CBD5E1"))
+        btnModeLabeled.setTextColor(if (!isBlind) Color.WHITE else Color.parseColor("#0F172A"))
+        btnModeBlind.setBackgroundColor(Color.parseColor(if (isBlind) "#1E3A8A" else "#CBD5E1"))
+        btnModeBlind.setTextColor(if (isBlind) Color.WHITE else Color.parseColor("#0F172A"))
+
+        tvSampleALabel.text = if (isBlind) "Sample A (Unlabeled)" else "Sample A — Reference (Real)"
+        tvSampleBLabel.text = if (isBlind) "Sample B (Unlabeled)" else "Sample B — Suspect Clip"
+    }
+
+    private fun decodeClip(uri: Uri, isA: Boolean) {
+        val statusView = if (isA) tvStatusA else tvStatusB
+        statusView.text = "Decoding..."
+        worker.execute {
+            try {
+                val decoded = AudioDecoder.decodeUri(applicationContext, uri)
+                if (isA) clipA = decoded else clipB = decoded
+                runOnUiThread {
+                    statusView.text = decoded.qualityMessage
+                    btnCompareNow.isEnabled = (clipA != null && clipB != null)
+                }
+            } catch (e: Exception) {
+                runOnUiThread { statusView.text = "Error: ${e.message}" }
+            }
+        }
+    }
+
+    @SuppressLint("MissingPermission")
+    private fun recordThreeSeconds(isA: Boolean) {
+        val statusView = if (isA) tvStatusA else tvStatusB
+        statusView.text = "Recording 3s..."
+        worker.execute {
+            val sr = AudioDecoder.TARGET_SAMPLE_RATE
+            val target = sr * 3
+            val pcm = FloatArray(target)
+            var written = 0
+            val minBuf = AudioRecord.getMinBufferSize(sr, AudioFormat.CHANNEL_IN_MONO, AudioFormat.ENCODING_PCM_16BIT)
+            var rec: AudioRecord? = null
+            try {
+                rec = AudioRecord(
+                    MediaRecorder.AudioSource.VOICE_RECOGNITION,
+                    sr, AudioFormat.CHANNEL_IN_MONO, AudioFormat.ENCODING_PCM_16BIT, maxOf(minBuf, sr)
+                )
+                rec.startRecording()
+                val buf = ShortArray(1600)
+                while (written < target) {
+                    val n = rec.read(buf, 0, minOf(buf.size, target - written))
+                    if (n > 0) {
+                        for (i in 0 until n) pcm[written + i] = buf[i] / 32768.0f
+                        written += n
+                    }
+                }
+                val clip = AudioDecoder.fromPcmBuffer(pcm)
+                if (isA) clipA = clip else clipB = clip
+                runOnUiThread {
+                    statusView.text = clip.qualityMessage
+                    btnCompareNow.isEnabled = (clipA != null && clipB != null)
+                }
+            } catch (e: Exception) {
+                runOnUiThread { statusView.text = "Rec error: ${e.message}" }
+            } finally {
+                try { rec?.stop() } catch (_: Exception) {}
+                try { rec?.release() } catch (_: Exception) {}
+            }
+        }
+    }
+
+    private fun compareClips() {
+        val a = clipA ?: return
+        val b = clipB ?: return
+        btnCompareNow.isEnabled = false
+
+        worker.execute {
+            var engine: OnnxInferenceEngine? = null
+            try {
+                val extractor = FeatureExtractor(AudioDecoder.TARGET_SAMPLE_RATE)
+                val fA = extractor.extract(a.pcm16k)
+                val fB = extractor.extract(b.pcm16k)
+                engine = OnnxInferenceEngine(applicationContext)
+                val lang = ForensicMonitorService.activeLanguage
+                val rA = engine.predict(fA, lang)
+                val rB = engine.predict(fB, lang)
+
+                runOnUiThread {
+                    renderComparison(rA.syntheticProbability, rB.syntheticProbability, fA, fB)
+                    btnCompareNow.isEnabled = true
+                }
+            } catch (e: Exception) {
+                runOnUiThread {
+                    Toast.makeText(this, "Compare failed: ${e.message}", Toast.LENGTH_LONG).show()
+                    btnCompareNow.isEnabled = true
+                }
+            } finally {
+                engine?.close()
+            }
+        }
+    }
+
+    private fun renderComparison(probA: Float, probB: Float, fA: FloatArray, fB: FloatArray) {
+        layoutCompareResults.visibility = View.VISIBLE
+        styleVerdictCard(tvVerdictA, if (blindMode) "Sample A" else "Reference (A)", probA)
+        styleVerdictCard(tvVerdictB, if (blindMode) "Sample B" else "Suspect (B)", probB)
+
+        tableDeltaMetrics.removeAllViews()
+        addTableRow("Metric", "A", "B", "Δ (B-A)", true)
+        val rows = listOf(
+            Pair("delta_var", 296),
+            Pair("Pitch F0", 288),
+            Pair("Jitter", 280),
+            Pair("Shimmer", 284),
+            Pair("HNR (dB)", 298)
+        )
+        for ((label, idx) in rows) {
+            val vA = fA[idx]
+            val vB = fB[idx]
+            val delta = vB - vA
+            addTableRow(label, "%.4f".format(vA), "%.4f".format(vB), "%+.4f".format(delta), false)
+        }
+
+        val summaryEn = when {
+            probA <= 0.35f && probB >= 0.65f -> "Sample A appears human while Sample B shows strong AI clone artifacts."
+            probB <= 0.35f && probA >= 0.65f -> "Sample B appears human while Sample A shows strong AI clone artifacts."
+            probA >= 0.65f && probB >= 0.65f -> "Both samples show synthetic AI voice characteristics."
+            probA <= 0.35f && probB <= 0.35f -> "Both samples appear consistent with natural human speech."
+            else -> "At least one sample is borderline/uncertain. Verify directly."
+        }
+        val summaryMl = when {
+            probA <= 0.35f && probB >= 0.65f -> "സാമ്പിൾ A സ്വാഭാവികമാണ്; സാമ്പിൾ B കൃത്രിമ AI ശബ്ദത്തിന്റെ ലക്ഷണങ്ങൾ കാണിക്കുന്നു."
+            probB <= 0.35f && probA >= 0.65f -> "സാമ്പിൾ B സ്വാഭാവികമാണ്; സാമ്പിൾ A കൃത്രിമ AI ശബ്ദത്തിന്റെ ലക്ഷണങ്ങൾ കാണിക്കുന്നു."
+            probA >= 0.65f && probB >= 0.65f -> "രണ്ട് സാമ്പിളുകളിലും കൃത്രിമ ശബ്ദ ലക്ഷണങ്ങൾ കാണുന്നു."
+            probA <= 0.35f && probB <= 0.35f -> "രണ്ട് സാമ്പിളുകളും സ്വാഭാവിക മനുഷ്യ ശബ്ദമായി കാണപ്പെടുന്നു."
+            else -> "ഫലം വ്യക്തമല്ല. നേരിട്ട് വിളിച്ച് ഉറപ്പാക്കുക."
+        }
+        tvCompareSummary.text = "$summaryEn\n$summaryMl"
+    }
+
+    private fun styleVerdictCard(tv: TextView, label: String, prob: Float) {
+        val pctFake = (prob * 100f).toInt().coerceIn(0, 100)
+        val pctReal = 100 - pctFake
+        when {
+            prob >= 0.65f -> {
+                tv.setBackgroundColor(Color.parseColor("#FEE2E2"))
+                tv.setTextColor(Color.parseColor("#991B1B"))
+                tv.text = "$label\n🔴 SYNTHETIC\n$pctFake% risk"
+            }
+            prob <= 0.35f -> {
+                tv.setBackgroundColor(Color.parseColor("#DCFCE7"))
+                tv.setTextColor(Color.parseColor("#166534"))
+                tv.text = "$label\n🟢 REAL\n$pctReal% real"
+            }
+            else -> {
+                tv.setBackgroundColor(Color.parseColor("#FEF3C7"))
+                tv.setTextColor(Color.parseColor("#92400E"))
+                tv.text = "$label\n🟡 UNCERTAIN\n$pctFake% risk"
+            }
+        }
+    }
+
+    private fun addTableRow(c1: String, c2: String, c3: String, c4: String, isHeader: Boolean) {
+        val row = TableRow(this)
+        val cells = listOf(c1, c2, c3, c4)
+        for (txt in cells) {
+            val tv = TextView(this).apply {
+                text = txt
+                setPadding(6, 10, 6, 10)
+                textSize = if (isHeader) 12f else 11.5f
+                setTextColor(if (isHeader) Color.parseColor("#1E3A8A") else Color.parseColor("#0F172A"))
+                gravity = Gravity.CENTER
+            }
+            row.addView(tv)
+        }
+        tableDeltaMetrics.addView(row)
+    }
+
+    override fun onDestroy() {
+        worker.shutdownNow()
+        super.onDestroy()
+    }
+}

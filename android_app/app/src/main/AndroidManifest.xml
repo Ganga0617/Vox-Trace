@@ -26,9 +26,20 @@
             </intent-filter>
         </activity>
 
-        <!-- Main Dashboard (Opened after permissions are granted) -->
+        <!-- Main Dashboard Hub -->
         <activity
             android:name=".MainActivity"
+            android:exported="false" />
+
+        <!-- Day 24: Dedicated Screens (Mirroring Website Views 1 & 2 + Family Vault) -->
+        <activity
+            android:name=".SingleAnalyzeActivity"
+            android:exported="false" />
+        <activity
+            android:name=".DualCompareActivity"
+            android:exported="false" />
+        <activity
+            android:name=".FamilyVaultActivity"
             android:exported="false" />
 
         <!-- Day 23: WhatsApp / Telegram Voice Note Share Target (Floating Verdict Card) -->
