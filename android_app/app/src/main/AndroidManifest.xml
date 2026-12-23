@@ -90,5 +90,16 @@
             </intent-filter>
         </receiver>
 
+        <!-- Day 26: Secure FileProvider for Sharing Offline BSA / Section 65B PDF Dossiers -->
+        <provider
+            android:name="androidx.core.content.FileProvider"
+            android:authorities="${applicationId}.fileprovider"
+            android:exported="false"
+            android:grantUriPermissions="true">
+            <meta-data
+                android:name="android.support.FILE_PROVIDER_PATHS"
+                android:resource="@xml/file_paths" />
+        </provider>
+
     </application>
 </manifest>

@@ -20,6 +20,7 @@ import com.voxtrace.app.audio.AudioDecoder
 import com.voxtrace.app.audio.DecodedAudioClip
 import com.voxtrace.app.audio.FeatureExtractor
 import com.voxtrace.app.ml.OnnxInferenceEngine
+import com.voxtrace.app.pdf.BsaReportExporter
 import com.voxtrace.app.ui.SpectrogramView
 import java.util.concurrent.Executors
 import java.util.concurrent.atomic.AtomicBoolean
@@ -30,7 +31,16 @@ class SingleAnalyzeActivity : AppCompatActivity() {
     private val isRecording = AtomicBoolean(false)
     private var activeLanguage = "english"
     private var currentClip: DecodedAudioClip? = null
+    private var currentAudioUri: Uri? = null
+    private var currentFileName: String = "mic_recording.wav"
     private var loopTrack: AudioTrack? = null
+
+    // Day 26: Cached result for PDF export
+    private var lastProb: Float? = null
+    private var lastInferMs: Double = 0.0
+    private var lastFeatures: FloatArray? = null
+    private var lastRationaleEn: String = ""
+    private var lastExportedDossier: BsaReportExporter.ExportedDossier? = null
 
     private lateinit var btnSingleEn: Button
     private lateinit var btnSingleMl: Button
@@ -49,6 +59,10 @@ class SingleAnalyzeActivity : AppCompatActivity() {
     private lateinit var btnSingleStopLoop: Button
     private lateinit var btnToggleBiometrics: Button
     private lateinit var tvSingleBiometrics: TextView
+    private lateinit var btnSingleExportPdf: Button
+    private lateinit var layoutSinglePdfActions: LinearLayout
+    private lateinit var btnSingleOpenPdf: Button
+    private lateinit var btnSingleSharePdf: Button
 
     private val pickAudioLauncher =
         registerForActivityResult(ActivityResultContracts.GetContent()) { uri: Uri? ->
@@ -76,6 +90,10 @@ class SingleAnalyzeActivity : AppCompatActivity() {
         btnSingleStopLoop = findViewById(R.id.btnSingleStopLoop)
         btnToggleBiometrics = findViewById(R.id.btnToggleBiometrics)
         tvSingleBiometrics = findViewById(R.id.tvSingleBiometrics)
+        btnSingleExportPdf = findViewById(R.id.btnSingleExportPdf)
+        layoutSinglePdfActions = findViewById(R.id.layoutSinglePdfActions)
+        btnSingleOpenPdf = findViewById(R.id.btnSingleOpenPdf)
+        btnSingleSharePdf = findViewById(R.id.btnSingleSharePdf)
 
         btnSingleEn.setOnClickListener { switchLanguage("english") }
         btnSingleMl.setOnClickListener { switchLanguage("malayalam") }
@@ -88,16 +106,21 @@ class SingleAnalyzeActivity : AppCompatActivity() {
             spectrogramSingle.clearSelection()
         }
         spectrogramSingle.onSegmentTapped = { frame ->
-            if (frame == null) {
-                stopLoopPlayback()
-            } else {
-                startLoopPlayback(frame)
-            }
+            if (frame == null) stopLoopPlayback() else startLoopPlayback(frame)
         }
         btnToggleBiometrics.setOnClickListener {
             val showing = tvSingleBiometrics.visibility == View.VISIBLE
             tvSingleBiometrics.visibility = if (showing) View.GONE else View.VISIBLE
             btnToggleBiometrics.text = if (showing) "▼ Show Biometrics Breakdown" else "▲ Hide Biometrics Breakdown"
+        }
+
+        // Day 26: PDF Export, Open, and Share listeners
+        btnSingleExportPdf.setOnClickListener { exportPdfDossier() }
+        btnSingleOpenPdf.setOnClickListener {
+            lastExportedDossier?.let { BsaReportExporter.openPdf(this, it.file) }
+        }
+        btnSingleSharePdf.setOnClickListener {
+            lastExportedDossier?.let { BsaReportExporter.sharePdf(this, it.file, it.caseId) }
         }
     }
 
@@ -113,10 +136,14 @@ class SingleAnalyzeActivity : AppCompatActivity() {
     private fun decodeSelectedUri(uri: Uri) {
         stopLoopPlayback()
         tvSingleStatus.text = "Decoding audio in memory..."
+        lastExportedDossier = null
+        layoutSinglePdfActions.visibility = View.GONE
         worker.execute {
             try {
                 val clip = AudioDecoder.decodeUri(applicationContext, uri)
                 currentClip = clip
+                currentAudioUri = uri
+                currentFileName = BsaReportExporter.resolveDisplayName(applicationContext, uri, "uploaded_audio.wav")
                 runOnUiThread {
                     tvSingleStatus.text = clip.qualityMessage
                     btnSinglePlay.isEnabled = true
@@ -144,6 +171,8 @@ class SingleAnalyzeActivity : AppCompatActivity() {
         isRecording.set(true)
         btnSingleRecord.text = "■ Stop Recording"
         tvSingleStatus.text = "Recording... tap Stop when finished."
+        lastExportedDossier = null
+        layoutSinglePdfActions.visibility = View.GONE
         worker.execute {
             val sr = AudioDecoder.TARGET_SAMPLE_RATE
             val collected = ArrayList<Float>(sr * 10)
@@ -167,6 +196,8 @@ class SingleAnalyzeActivity : AppCompatActivity() {
                 }
                 val clip = AudioDecoder.fromPcmBuffer(collected.toFloatArray())
                 currentClip = clip
+                currentAudioUri = null
+                currentFileName = "mic_recording_${System.currentTimeMillis() / 1000}.wav"
                 runOnUiThread {
                     btnSingleRecord.text = "🎤 Record Clip"
                     tvSingleStatus.text = clip.qualityMessage
@@ -225,7 +256,6 @@ class SingleAnalyzeActivity : AppCompatActivity() {
         stopLoopPlayback()
         val clip = currentClip ?: return
         val sr = AudioDecoder.TARGET_SAMPLE_RATE
-        // Expand very short 200 ms tap slightly (up to 600 ms total context) so the word is audible
         val pad = (sr * 0.20f).toInt()
         val start = (frame.startSample - pad).coerceIn(0, clip.pcm16k.lastIndex)
         val end = (frame.endSample + pad).coerceIn(start + 1, clip.pcm16k.size)
@@ -253,7 +283,7 @@ class SingleAnalyzeActivity : AppCompatActivity() {
                 .setTransferMode(AudioTrack.MODE_STATIC)
                 .build()
             track.write(shorts, 0, shorts.size)
-            track.setLoopPoints(0, count, -1) // Loop indefinitely until stopped
+            track.setLoopPoints(0, count, -1)
             track.play()
             loopTrack = track
 
@@ -277,6 +307,8 @@ class SingleAnalyzeActivity : AppCompatActivity() {
         stopLoopPlayback()
         val clip = currentClip ?: return
         btnSingleAnalyze.isEnabled = false
+        lastExportedDossier = null
+        layoutSinglePdfActions.visibility = View.GONE
         tvSingleStatus.text = "Running on-device ONNX analysis ($activeLanguage)..."
         worker.execute {
             var engine: OnnxInferenceEngine? = null
@@ -284,7 +316,6 @@ class SingleAnalyzeActivity : AppCompatActivity() {
                 val features = FeatureExtractor(AudioDecoder.TARGET_SAMPLE_RATE).extract(clip.pcm16k)
                 engine = OnnxInferenceEngine(applicationContext)
                 val res = engine.predict(features, activeLanguage)
-                // Compute 200 ms spectrogram heatmap frames off the UI thread (Suggestion 3)
                 val frames = SpectrogramView.computeFrames(
                     clip.pcm16k,
                     AudioDecoder.TARGET_SAMPLE_RATE,
@@ -317,6 +348,7 @@ class SingleAnalyzeActivity : AppCompatActivity() {
         val pctFake = (prob * 100f).toInt().coerceIn(0, 100)
         val pctReal = 100 - pctFake
 
+        val rationaleEn: String
         when {
             prob >= 0.65f -> {
                 cardSingleResult.setBackgroundColor(Color.parseColor("#FEE2E2"))
@@ -325,7 +357,8 @@ class SingleAnalyzeActivity : AppCompatActivity() {
                 tvSingleVerdictEn.text = "🔴 SYNTHETIC (AI VOICE)"
                 tvSingleVerdictMl.text = "കൃത്രിമ AI ശബ്ദം കണ്ടെത്തി"
                 tvSingleConfidence.text = "Synthetic Risk: $pctFake% • Inference: ${"%.1f".format(inferMs)} ms"
-                tvSingleRationaleEn.text = "Low natural micro-tremor and synthetic spectral smoothness detected."
+                rationaleEn = "Low natural micro-tremor and synthetic spectral smoothness detected."
+                tvSingleRationaleEn.text = rationaleEn
                 tvSingleRationaleMl.text = "സ്വാഭാവിക ശബ്ദ വ്യതിയാനങ്ങൾ കുറവാണ്; AI ശബ്ദത്തിന്റെ ലക്ഷണങ്ങളുണ്ട്."
             }
             prob <= 0.35f -> {
@@ -335,7 +368,8 @@ class SingleAnalyzeActivity : AppCompatActivity() {
                 tvSingleVerdictEn.text = "🟢 REAL HUMAN VOICE"
                 tvSingleVerdictMl.text = "യഥാർത്ഥ മനുഷ്യ ശബ്ദം"
                 tvSingleConfidence.text = "Human Confidence: $pctReal% • Inference: ${"%.1f".format(inferMs)} ms"
-                tvSingleRationaleEn.text = "Healthy vocal jitter, shimmer, and natural pitch transitions detected."
+                rationaleEn = "Healthy vocal jitter, shimmer, and natural pitch transitions detected."
+                tvSingleRationaleEn.text = rationaleEn
                 tvSingleRationaleMl.text = "സ്വാഭാവിക ശബ്ദ വ്യതിയാനങ്ങളും മനുഷ്യ ശബ്ദത്തിന്റെ ലക്ഷണങ്ങളും കണ്ടെത്തി."
             }
             else -> {
@@ -345,10 +379,16 @@ class SingleAnalyzeActivity : AppCompatActivity() {
                 tvSingleVerdictEn.text = "🟡 UNCERTAIN"
                 tvSingleVerdictMl.text = "സംശയാസ്പദം — നേരിട്ട് ഉറപ്പാക്കുക"
                 tvSingleConfidence.text = "Risk Score: $pctFake% • Inference: ${"%.1f".format(inferMs)} ms"
-                tvSingleRationaleEn.text = "Borderline result. Verify the speaker using a trusted phone call."
+                rationaleEn = "Borderline result. Verify the speaker using a trusted phone call."
+                tvSingleRationaleEn.text = rationaleEn
                 tvSingleRationaleMl.text = "ഫലം വ്യക്തമല്ല. നേരിട്ട് വിളിച്ച് ഉറപ്പാക്കുക."
             }
         }
+
+        lastProb = prob
+        lastInferMs = inferMs
+        lastFeatures = f
+        lastRationaleEn = rationaleEn
 
         tvSingleBiometrics.text = buildString {
             appendLine("Pitch (F0 mean): ${"%.1f".format(f[288])} Hz (${"%.0f".format(f[290])}–${"%.0f".format(f[291])} Hz)")
@@ -360,7 +400,46 @@ class SingleAnalyzeActivity : AppCompatActivity() {
         }
     }
 
-    // Suggestion 4: Clean AudioTrack release
+    private fun exportPdfDossier() {
+        val clip = currentClip ?: return
+        val prob = lastProb ?: return
+        val features = lastFeatures ?: return
+
+        btnSingleExportPdf.isEnabled = false
+        btnSingleExportPdf.text = "Generating SHA-256 & Legal PDF..."
+        worker.execute {
+            try {
+                val dossier = BsaReportExporter.generateSinglePdf(
+                    context = applicationContext,
+                    input = BsaReportExporter.SingleReportInput(
+                        fileName = currentFileName,
+                        audioUri = currentAudioUri,
+                        pcm16k = clip.pcm16k,
+                        durationSec = clip.durationSec,
+                        language = activeLanguage,
+                        syntheticProb = prob,
+                        inferenceMs = lastInferMs,
+                        features = features,
+                        rationaleEn = lastRationaleEn
+                    )
+                )
+                runOnUiThread {
+                    lastExportedDossier = dossier
+                    layoutSinglePdfActions.visibility = View.VISIBLE
+                    btnSingleExportPdf.isEnabled = true
+                    btnSingleExportPdf.text = "📄 Re-Export Legal Dossier (PDF)"
+                    Toast.makeText(this, "Saved: ${dossier.file.name}", Toast.LENGTH_LONG).show()
+                }
+            } catch (e: Exception) {
+                runOnUiThread {
+                    btnSingleExportPdf.isEnabled = true
+                    btnSingleExportPdf.text = "📄 Export Legal Dossier (BSA / Sec. 65B PDF)"
+                    Toast.makeText(this, "PDF export failed: ${e.message}", Toast.LENGTH_LONG).show()
+                }
+            }
+        }
+    }
+
     override fun onPause() {
         stopLoopPlayback()
         super.onPause()

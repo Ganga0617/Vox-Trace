@@ -23,6 +23,7 @@ import com.voxtrace.app.audio.AudioDecoder
 import com.voxtrace.app.audio.DecodedAudioClip
 import com.voxtrace.app.audio.FeatureExtractor
 import com.voxtrace.app.ml.OnnxInferenceEngine
+import com.voxtrace.app.pdf.BsaReportExporter
 import com.voxtrace.app.ui.SpectrogramView
 import java.util.concurrent.Executors
 
@@ -32,7 +33,19 @@ class DualCompareActivity : AppCompatActivity() {
     private var blindMode = false
     private var clipA: DecodedAudioClip? = null
     private var clipB: DecodedAudioClip? = null
+    private var uriA: Uri? = null
+    private var uriB: Uri? = null
+    private var nameA: String = "sample_a.wav"
+    private var nameB: String = "sample_b.wav"
     private var loopTrack: AudioTrack? = null
+
+    // Day 26: Cached comparison results for PDF export
+    private var lastProbA: Float? = null
+    private var lastProbB: Float? = null
+    private var lastFeaturesA: FloatArray? = null
+    private var lastFeaturesB: FloatArray? = null
+    private var lastSummaryEn: String = ""
+    private var lastExportedDossier: BsaReportExporter.ExportedDossier? = null
 
     private lateinit var btnModeLabeled: Button
     private lateinit var btnModeBlind: Button
@@ -49,6 +62,10 @@ class DualCompareActivity : AppCompatActivity() {
     private lateinit var btnDualStopLoop: Button
     private lateinit var tableDeltaMetrics: TableLayout
     private lateinit var tvCompareSummary: TextView
+    private lateinit var btnDualExportPdf: Button
+    private lateinit var layoutDualPdfActions: LinearLayout
+    private lateinit var btnDualOpenPdf: Button
+    private lateinit var btnDualSharePdf: Button
 
     private val pickA = registerForActivityResult(ActivityResultContracts.GetContent()) { uri: Uri? ->
         if (uri != null) decodeClip(uri, true)
@@ -76,6 +93,10 @@ class DualCompareActivity : AppCompatActivity() {
         btnDualStopLoop = findViewById(R.id.btnDualStopLoop)
         tableDeltaMetrics = findViewById(R.id.tableDeltaMetrics)
         tvCompareSummary = findViewById(R.id.tvCompareSummary)
+        btnDualExportPdf = findViewById(R.id.btnDualExportPdf)
+        layoutDualPdfActions = findViewById(R.id.layoutDualPdfActions)
+        btnDualOpenPdf = findViewById(R.id.btnDualOpenPdf)
+        btnDualSharePdf = findViewById(R.id.btnDualSharePdf)
 
         btnModeLabeled.setOnClickListener { setMode(false) }
         btnModeBlind.setOnClickListener { setMode(true) }
@@ -98,6 +119,15 @@ class DualCompareActivity : AppCompatActivity() {
             spectrogramA.clearSelection()
             if (frame == null) stopLoopPlayback() else startLoopPlayback(clipB, "Sample B", frame)
         }
+
+        // Day 26: PDF Export, Open, and Share listeners
+        btnDualExportPdf.setOnClickListener { exportDualPdfDossier() }
+        btnDualOpenPdf.setOnClickListener {
+            lastExportedDossier?.let { BsaReportExporter.openPdf(this, it.file) }
+        }
+        btnDualSharePdf.setOnClickListener {
+            lastExportedDossier?.let { BsaReportExporter.sharePdf(this, it.file, it.caseId) }
+        }
     }
 
     private fun setMode(isBlind: Boolean) {
@@ -115,10 +145,17 @@ class DualCompareActivity : AppCompatActivity() {
         stopLoopPlayback()
         val statusView = if (isA) tvStatusA else tvStatusB
         statusView.text = "Decoding..."
+        lastExportedDossier = null
+        layoutDualPdfActions.visibility = View.GONE
         worker.execute {
             try {
                 val decoded = AudioDecoder.decodeUri(applicationContext, uri)
-                if (isA) clipA = decoded else clipB = decoded
+                val display = BsaReportExporter.resolveDisplayName(applicationContext, uri, if (isA) "sample_a.wav" else "sample_b.wav")
+                if (isA) {
+                    clipA = decoded; uriA = uri; nameA = display
+                } else {
+                    clipB = decoded; uriB = uri; nameB = display
+                }
                 runOnUiThread {
                     statusView.text = decoded.qualityMessage
                     btnCompareNow.isEnabled = (clipA != null && clipB != null)
@@ -134,6 +171,8 @@ class DualCompareActivity : AppCompatActivity() {
         stopLoopPlayback()
         val statusView = if (isA) tvStatusA else tvStatusB
         statusView.text = "Recording 3s..."
+        lastExportedDossier = null
+        layoutDualPdfActions.visibility = View.GONE
         worker.execute {
             val sr = AudioDecoder.TARGET_SAMPLE_RATE
             val target = sr * 3
@@ -156,7 +195,12 @@ class DualCompareActivity : AppCompatActivity() {
                     }
                 }
                 val clip = AudioDecoder.fromPcmBuffer(pcm)
-                if (isA) clipA = clip else clipB = clip
+                val tsName = "mic_${if (isA) "A" else "B"}_${System.currentTimeMillis() / 1000}.wav"
+                if (isA) {
+                    clipA = clip; uriA = null; nameA = tsName
+                } else {
+                    clipB = clip; uriB = null; nameB = tsName
+                }
                 runOnUiThread {
                     statusView.text = clip.qualityMessage
                     btnCompareNow.isEnabled = (clipA != null && clipB != null)
@@ -224,6 +268,8 @@ class DualCompareActivity : AppCompatActivity() {
         val a = clipA ?: return
         val b = clipB ?: return
         btnCompareNow.isEnabled = false
+        lastExportedDossier = null
+        layoutDualPdfActions.visibility = View.GONE
 
         worker.execute {
             var engine: OnnxInferenceEngine? = null
@@ -299,6 +345,60 @@ class DualCompareActivity : AppCompatActivity() {
             else -> "ഫലം വ്യക്തമല്ല. നേരിട്ട് വിളിച്ച് ഉറപ്പാക്കുക."
         }
         tvCompareSummary.text = "$summaryEn\n$summaryMl"
+
+        lastProbA = probA
+        lastProbB = probB
+        lastFeaturesA = fA
+        lastFeaturesB = fB
+        lastSummaryEn = summaryEn
+    }
+
+    private fun exportDualPdfDossier() {
+        val a = clipA ?: return
+        val b = clipB ?: return
+        val pA = lastProbA ?: return
+        val pB = lastProbB ?: return
+        val fA = lastFeaturesA ?: return
+        val fB = lastFeaturesB ?: return
+
+        btnDualExportPdf.isEnabled = false
+        btnDualExportPdf.text = "Generating Hashes & Dual Legal PDF..."
+        worker.execute {
+            try {
+                val dossier = BsaReportExporter.generateDualPdf(
+                    context = applicationContext,
+                    input = BsaReportExporter.DualReportInput(
+                        modeLabel = if (blindMode) "Mode 2: Blind Auto" else "Mode 1: Labeled",
+                        fileA = nameA,
+                        uriA = uriA,
+                        pcmA = a.pcm16k,
+                        durationA = a.durationSec,
+                        probA = pA,
+                        featuresA = fA,
+                        fileB = nameB,
+                        uriB = uriB,
+                        pcmB = b.pcm16k,
+                        durationB = b.durationSec,
+                        probB = pB,
+                        featuresB = fB,
+                        summaryEn = lastSummaryEn
+                    )
+                )
+                runOnUiThread {
+                    lastExportedDossier = dossier
+                    layoutDualPdfActions.visibility = View.VISIBLE
+                    btnDualExportPdf.isEnabled = true
+                    btnDualExportPdf.text = "📄 Re-Export Dual Legal Dossier (PDF)"
+                    Toast.makeText(this, "Saved: ${dossier.file.name}", Toast.LENGTH_LONG).show()
+                }
+            } catch (e: Exception) {
+                runOnUiThread {
+                    btnDualExportPdf.isEnabled = true
+                    btnDualExportPdf.text = "📄 Export Dual Legal Dossier (BSA / Sec. 65B PDF)"
+                    Toast.makeText(this, "PDF export failed: ${e.message}", Toast.LENGTH_LONG).show()
+                }
+            }
+        }
     }
 
     private fun styleVerdictCard(tv: TextView, label: String, prob: Float) {
