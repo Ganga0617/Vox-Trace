@@ -11,6 +11,7 @@ import android.net.Uri
 import android.os.Bundle
 import android.view.View
 import android.widget.Button
+import android.widget.CheckBox
 import android.widget.LinearLayout
 import android.widget.TextView
 import android.widget.Toast
@@ -19,6 +20,7 @@ import androidx.appcompat.app.AppCompatActivity
 import com.voxtrace.app.audio.AudioDecoder
 import com.voxtrace.app.audio.DecodedAudioClip
 import com.voxtrace.app.audio.FeatureExtractor
+import com.voxtrace.app.audio.SpeakerDiarizer
 import com.voxtrace.app.ml.OnnxInferenceEngine
 import com.voxtrace.app.pdf.BsaReportExporter
 import com.voxtrace.app.ui.SpectrogramView
@@ -26,6 +28,16 @@ import java.util.concurrent.Executors
 import java.util.concurrent.atomic.AtomicBoolean
 
 class SingleAnalyzeActivity : AppCompatActivity() {
+
+    private data class SpeakerResult(
+        val label: String,
+        val pcm16k: FloatArray,
+        val durationSec: Float,
+        val prob: Float,
+        val inferMs: Double,
+        val features: FloatArray,
+        val frames: List<SpectrogramView.FrameScore>
+    )
 
     private val worker = Executors.newSingleThreadExecutor()
     private val isRecording = AtomicBoolean(false)
@@ -35,7 +47,9 @@ class SingleAnalyzeActivity : AppCompatActivity() {
     private var currentFileName: String = "mic_recording.wav"
     private var loopTrack: AudioTrack? = null
 
-    // Day 26: Cached result for PDF export
+    private var speakerResults = linkedMapOf<String, SpeakerResult>()
+    private var selectedSpeakerKey: String = "Full Audio"
+
     private var lastProb: Float? = null
     private var lastInferMs: Double = 0.0
     private var lastFeatures: FloatArray? = null
@@ -47,9 +61,13 @@ class SingleAnalyzeActivity : AppCompatActivity() {
     private lateinit var btnSinglePickFile: Button
     private lateinit var btnSingleRecord: Button
     private lateinit var btnSinglePlay: Button
+    private lateinit var cbSplitSpeakers: CheckBox
     private lateinit var btnSingleAnalyze: Button
     private lateinit var tvSingleStatus: TextView
     private lateinit var cardSingleResult: LinearLayout
+    private lateinit var layoutSpeakerTabs: LinearLayout
+    private lateinit var btnSelectSpeakerA: Button
+    private lateinit var btnSelectSpeakerB: Button
     private lateinit var tvSingleVerdictEn: TextView
     private lateinit var tvSingleVerdictMl: TextView
     private lateinit var tvSingleConfidence: TextView
@@ -78,9 +96,13 @@ class SingleAnalyzeActivity : AppCompatActivity() {
         btnSinglePickFile = findViewById(R.id.btnSinglePickFile)
         btnSingleRecord = findViewById(R.id.btnSingleRecord)
         btnSinglePlay = findViewById(R.id.btnSinglePlay)
+        cbSplitSpeakers = findViewById(R.id.cbSplitSpeakers)
         btnSingleAnalyze = findViewById(R.id.btnSingleAnalyze)
         tvSingleStatus = findViewById(R.id.tvSingleStatus)
         cardSingleResult = findViewById(R.id.cardSingleResult)
+        layoutSpeakerTabs = findViewById(R.id.layoutSpeakerTabs)
+        btnSelectSpeakerA = findViewById(R.id.btnSelectSpeakerA)
+        btnSelectSpeakerB = findViewById(R.id.btnSelectSpeakerB)
         tvSingleVerdictEn = findViewById(R.id.tvSingleVerdictEn)
         tvSingleVerdictMl = findViewById(R.id.tvSingleVerdictMl)
         tvSingleConfidence = findViewById(R.id.tvSingleConfidence)
@@ -101,6 +123,8 @@ class SingleAnalyzeActivity : AppCompatActivity() {
         btnSingleRecord.setOnClickListener { toggleRecording() }
         btnSinglePlay.setOnClickListener { playCurrentClip() }
         btnSingleAnalyze.setOnClickListener { analyzeCurrentClip() }
+        btnSelectSpeakerA.setOnClickListener { showSpeakerResult("Speaker A") }
+        btnSelectSpeakerB.setOnClickListener { showSpeakerResult("Speaker B") }
         btnSingleStopLoop.setOnClickListener {
             stopLoopPlayback()
             spectrogramSingle.clearSelection()
@@ -114,7 +138,6 @@ class SingleAnalyzeActivity : AppCompatActivity() {
             btnToggleBiometrics.text = if (showing) "▼ Show Biometrics Breakdown" else "▲ Hide Biometrics Breakdown"
         }
 
-        // Day 26: PDF Export, Open, and Share listeners
         btnSingleExportPdf.setOnClickListener { exportPdfDossier() }
         btnSingleOpenPdf.setOnClickListener {
             lastExportedDossier?.let { BsaReportExporter.openPdf(this, it.file) }
@@ -219,11 +242,12 @@ class SingleAnalyzeActivity : AppCompatActivity() {
 
     private fun playCurrentClip() {
         stopLoopPlayback()
-        val clip = currentClip ?: return
+        val pcm = speakerResults[selectedSpeakerKey]?.pcm16k ?: currentClip?.pcm16k ?: return
+        val durationSec = pcm.size.toFloat() / AudioDecoder.TARGET_SAMPLE_RATE
         worker.execute {
             try {
-                val shorts = ShortArray(clip.pcm16k.size) { i ->
-                    (clip.pcm16k[i].coerceIn(-1f, 1f) * 32767f).toInt().toShort()
+                val shorts = ShortArray(pcm.size) { i ->
+                    (pcm[i].coerceIn(-1f, 1f) * 32767f).toInt().toShort()
                 }
                 val track = AudioTrack.Builder()
                     .setAudioAttributes(
@@ -244,7 +268,7 @@ class SingleAnalyzeActivity : AppCompatActivity() {
                     .build()
                 track.write(shorts, 0, shorts.size)
                 track.play()
-                Thread.sleep((clip.durationSec * 1000L).toLong() + 150L)
+                Thread.sleep((durationSec * 1000L).toLong() + 150L)
                 track.release()
             } catch (e: Exception) {
                 runOnUiThread { Toast.makeText(this, "Playback failed: ${e.message}", Toast.LENGTH_SHORT).show() }
@@ -254,14 +278,14 @@ class SingleAnalyzeActivity : AppCompatActivity() {
 
     private fun startLoopPlayback(frame: SpectrogramView.FrameScore) {
         stopLoopPlayback()
-        val clip = currentClip ?: return
+        val pcm = speakerResults[selectedSpeakerKey]?.pcm16k ?: currentClip?.pcm16k ?: return
         val sr = AudioDecoder.TARGET_SAMPLE_RATE
         val pad = (sr * 0.20f).toInt()
-        val start = (frame.startSample - pad).coerceIn(0, clip.pcm16k.lastIndex)
-        val end = (frame.endSample + pad).coerceIn(start + 1, clip.pcm16k.size)
+        val start = (frame.startSample - pad).coerceIn(0, pcm.lastIndex)
+        val end = (frame.endSample + pad).coerceIn(start + 1, pcm.size)
         val count = end - start
         val shorts = ShortArray(count) { i ->
-            (clip.pcm16k[start + i].coerceIn(-1f, 1f) * 32767f).toInt().toShort()
+            (pcm[start + i].coerceIn(-1f, 1f) * 32767f).toInt().toShort()
         }
 
         try {
@@ -306,24 +330,68 @@ class SingleAnalyzeActivity : AppCompatActivity() {
     private fun analyzeCurrentClip() {
         stopLoopPlayback()
         val clip = currentClip ?: return
+        val splitSpeakers = cbSplitSpeakers.isChecked
         btnSingleAnalyze.isEnabled = false
         lastExportedDossier = null
         layoutSinglePdfActions.visibility = View.GONE
-        tvSingleStatus.text = "Running on-device ONNX analysis ($activeLanguage)..."
+        tvSingleStatus.text = if (splitSpeakers) {
+            "Splitting speakers & running ONNX analysis..."
+        } else {
+            "Running on-device ONNX analysis ($activeLanguage)..."
+        }
+
         worker.execute {
             var engine: OnnxInferenceEngine? = null
             try {
-                val features = FeatureExtractor(AudioDecoder.TARGET_SAMPLE_RATE).extract(clip.pcm16k)
+                val sr = AudioDecoder.TARGET_SAMPLE_RATE
+                val extractor = FeatureExtractor(sr)
                 engine = OnnxInferenceEngine(applicationContext)
-                val res = engine.predict(features, activeLanguage)
-                val frames = SpectrogramView.computeFrames(
-                    clip.pcm16k,
-                    AudioDecoder.TARGET_SAMPLE_RATE,
-                    res.syntheticProbability
-                )
+                val resultsMap = linkedMapOf<String, SpeakerResult>()
+
+                if (splitSpeakers) {
+                    val diar = SpeakerDiarizer.diarize(clip.pcm16k, sr)
+                    for ((label, trackPcm) in diar.tracks) {
+                        val feats = extractor.extract(trackPcm)
+                        val res = engine.predict(feats, activeLanguage)
+                        val frames = SpectrogramView.computeFrames(trackPcm, sr, res.syntheticProbability)
+                        resultsMap[label] = SpeakerResult(
+                            label = label,
+                            pcm16k = trackPcm,
+                            durationSec = trackPcm.size.toFloat() / sr,
+                            prob = res.syntheticProbability,
+                            inferMs = res.inferenceTimeMs,
+                            features = feats,
+                            frames = frames
+                        )
+                    }
+                } else {
+                    val feats = extractor.extract(clip.pcm16k)
+                    val res = engine.predict(feats, activeLanguage)
+                    val frames = SpectrogramView.computeFrames(clip.pcm16k, sr, res.syntheticProbability)
+                    resultsMap["Full Audio"] = SpeakerResult(
+                        label = "Full Audio",
+                        pcm16k = clip.pcm16k,
+                        durationSec = clip.durationSec,
+                        prob = res.syntheticProbability,
+                        inferMs = res.inferenceTimeMs,
+                        features = feats,
+                        frames = frames
+                    )
+                }
+
                 runOnUiThread {
-                    renderResult(res.syntheticProbability, res.inferenceTimeMs, features, frames)
-                    tvSingleStatus.text = clip.qualityMessage
+                    speakerResults = resultsMap
+                    cardSingleResult.visibility = View.VISIBLE
+                    if (resultsMap.containsKey("Speaker A") && resultsMap.containsKey("Speaker B")) {
+                        layoutSpeakerTabs.visibility = View.VISIBLE
+                        showSpeakerResult("Speaker A")
+                        tvSingleStatus.text = "Split into 2 speakers — tap Speaker A or B above."
+                    } else {
+                        layoutSpeakerTabs.visibility = View.GONE
+                        val firstKey = resultsMap.keys.firstOrNull() ?: "Full Audio"
+                        showSpeakerResult(firstKey)
+                        tvSingleStatus.text = clip.qualityMessage
+                    }
                     btnSingleAnalyze.isEnabled = true
                 }
             } catch (e: Exception) {
@@ -337,16 +405,31 @@ class SingleAnalyzeActivity : AppCompatActivity() {
         }
     }
 
+    private fun showSpeakerResult(key: String) {
+        val sr = speakerResults[key] ?: return
+        stopLoopPlayback()
+        selectedSpeakerKey = key
+
+        val isA = key == "Speaker A"
+        btnSelectSpeakerA.setBackgroundColor(Color.parseColor(if (isA) "#1E3A8A" else "#CBD5E1"))
+        btnSelectSpeakerA.setTextColor(if (isA) Color.WHITE else Color.parseColor("#0F172A"))
+        btnSelectSpeakerB.setBackgroundColor(Color.parseColor(if (!isA) "#1E3A8A" else "#CBD5E1"))
+        btnSelectSpeakerB.setTextColor(if (!isA) Color.WHITE else Color.parseColor("#0F172A"))
+
+        renderResult(sr.label, sr.prob, sr.inferMs, sr.features, sr.frames)
+    }
+
     private fun renderResult(
+        label: String,
         prob: Float,
         inferMs: Double,
         f: FloatArray,
         frames: List<SpectrogramView.FrameScore>
     ) {
-        cardSingleResult.visibility = View.VISIBLE
         spectrogramSingle.setFrames(frames)
         val pctFake = (prob * 100f).toInt().coerceIn(0, 100)
         val pctReal = 100 - pctFake
+        val prefix = if (label == "Full Audio") "" else "[$label] "
 
         val rationaleEn: String
         when {
@@ -354,7 +437,7 @@ class SingleAnalyzeActivity : AppCompatActivity() {
                 cardSingleResult.setBackgroundColor(Color.parseColor("#FEE2E2"))
                 tvSingleVerdictEn.setTextColor(Color.parseColor("#B91C1C"))
                 tvSingleVerdictMl.setTextColor(Color.parseColor("#991B1B"))
-                tvSingleVerdictEn.text = "🔴 SYNTHETIC (AI VOICE)"
+                tvSingleVerdictEn.text = "${prefix}🔴 SYNTHETIC (AI VOICE)"
                 tvSingleVerdictMl.text = "കൃത്രിമ AI ശബ്ദം കണ്ടെത്തി"
                 tvSingleConfidence.text = "Synthetic Risk: $pctFake% • Inference: ${"%.1f".format(inferMs)} ms"
                 rationaleEn = "Low natural micro-tremor and synthetic spectral smoothness detected."
@@ -365,7 +448,7 @@ class SingleAnalyzeActivity : AppCompatActivity() {
                 cardSingleResult.setBackgroundColor(Color.parseColor("#DCFCE7"))
                 tvSingleVerdictEn.setTextColor(Color.parseColor("#166534"))
                 tvSingleVerdictMl.setTextColor(Color.parseColor("#14532D"))
-                tvSingleVerdictEn.text = "🟢 REAL HUMAN VOICE"
+                tvSingleVerdictEn.text = "${prefix}🟢 REAL HUMAN VOICE"
                 tvSingleVerdictMl.text = "യഥാർത്ഥ മനുഷ്യ ശബ്ദം"
                 tvSingleConfidence.text = "Human Confidence: $pctReal% • Inference: ${"%.1f".format(inferMs)} ms"
                 rationaleEn = "Healthy vocal jitter, shimmer, and natural pitch transitions detected."
@@ -376,7 +459,7 @@ class SingleAnalyzeActivity : AppCompatActivity() {
                 cardSingleResult.setBackgroundColor(Color.parseColor("#FEF3C7"))
                 tvSingleVerdictEn.setTextColor(Color.parseColor("#92400E"))
                 tvSingleVerdictMl.setTextColor(Color.parseColor("#78350F"))
-                tvSingleVerdictEn.text = "🟡 UNCERTAIN"
+                tvSingleVerdictEn.text = "${prefix}🟡 UNCERTAIN"
                 tvSingleVerdictMl.text = "സംശയാസ്പദം — നേരിട്ട് ഉറപ്പാക്കുക"
                 tvSingleConfidence.text = "Risk Score: $pctFake% • Inference: ${"%.1f".format(inferMs)} ms"
                 rationaleEn = "Borderline result. Verify the speaker using a trusted phone call."
@@ -401,9 +484,12 @@ class SingleAnalyzeActivity : AppCompatActivity() {
     }
 
     private fun exportPdfDossier() {
-        val clip = currentClip ?: return
+        val activeRes = speakerResults[selectedSpeakerKey]
+        val pcm = activeRes?.pcm16k ?: currentClip?.pcm16k ?: return
+        val duration = activeRes?.durationSec ?: currentClip?.durationSec ?: return
         val prob = lastProb ?: return
         val features = lastFeatures ?: return
+        val exportName = if (selectedSpeakerKey == "Full Audio") currentFileName else "$currentFileName ($selectedSpeakerKey)"
 
         btnSingleExportPdf.isEnabled = false
         btnSingleExportPdf.text = "Generating SHA-256 & Legal PDF..."
@@ -412,10 +498,10 @@ class SingleAnalyzeActivity : AppCompatActivity() {
                 val dossier = BsaReportExporter.generateSinglePdf(
                     context = applicationContext,
                     input = BsaReportExporter.SingleReportInput(
-                        fileName = currentFileName,
-                        audioUri = currentAudioUri,
-                        pcm16k = clip.pcm16k,
-                        durationSec = clip.durationSec,
+                        fileName = exportName,
+                        audioUri = if (selectedSpeakerKey == "Full Audio") currentAudioUri else null,
+                        pcm16k = pcm,
+                        durationSec = duration,
                         language = activeLanguage,
                         syntheticProb = prob,
                         inferenceMs = lastInferMs,

@@ -17,13 +17,20 @@ data class LiveScoreUpdate(
     val smoothedProbability: Float,
     val inferenceTimeMs: Double,
     val triageZone: String,
-    val isSilent: Boolean
+    val isSilent: Boolean,
+    val activeSpeaker: String = "Speaker A",
+    val speakerASmoothed: Float = smoothedProbability,
+    val speakerAZone: String = triageZone,
+    val speakerBSmoothed: Float? = null,
+    val speakerBZone: String? = null,
+    val hasSpeakerB: Boolean = false
 )
 
 /**
- * Day 21 Pipeline:
+ * Day 21 + Dual-Speaker Live Tracking Pipeline:
  * 16 kHz 16-bit mono PCM AudioRecord -> 2.5s Ring Buffer (500 ms hop)
- * -> Silence Gate (VAD) -> 314-Feature Extractor -> ONNX Engine -> 3-Window Moving Average.
+ * -> Silence Gate (VAD) -> 314-Feature Extractor -> ONNX Engine
+ * -> LiveSpeakerTracker (Separate Avg3 rolling scores for Speaker A & Speaker B).
  */
 class LiveAudioStreamManager(private val context: Context) {
 
@@ -49,7 +56,7 @@ class LiveAudioStreamManager(private val context: Context) {
 
     private val ringBuffer = AudioRingBuffer(windowSize = 40_000, hopSize = 8_000)
     private val extractor = FeatureExtractor(SAMPLE_RATE)
-    private val recentScores = ArrayDeque<Float>(SMOOTHING_WINDOW)
+    private val speakerTracker = SpeakerDiarizer.LiveSpeakerTracker(SMOOTHING_WINDOW)
     private var windowCounter = 0L
 
     @SuppressLint("MissingPermission")
@@ -57,7 +64,7 @@ class LiveAudioStreamManager(private val context: Context) {
         if (!running.compareAndSet(false, true)) return
 
         windowCounter = 0L
-        recentScores.clear()
+        speakerTracker.reset()
         ringBuffer.reset()
 
         captureThread = Thread({
@@ -69,7 +76,7 @@ class LiveAudioStreamManager(private val context: Context) {
                     CHANNEL_CONFIG,
                     AUDIO_FORMAT
                 )
-                val bufferBytes = maxOf(minBufferBytes, 8_000 * 2) // at least 500ms PCM16
+                val bufferBytes = maxOf(minBufferBytes, 8_000 * 2)
 
                 audioRecord = AudioRecord(
                     MediaRecorder.AudioSource.VOICE_RECOGNITION,
@@ -84,9 +91,9 @@ class LiveAudioStreamManager(private val context: Context) {
                     return@Thread
                 }
 
-                val readChunk = ShortArray(1600) // 100 ms reads at 16 kHz
+                val readChunk = ShortArray(1600)
                 audioRecord?.startRecording()
-                Log.i(TAG, "Live AudioRecord started (VOICE_RECOGNITION | 16 kHz, 16-bit mono PCM | 2.5s window / 500 ms hop).")
+                Log.i(TAG, "Live AudioRecord started (VOICE_RECOGNITION | 16 kHz, 16-bit mono PCM | Dual-Speaker Tracking ON).")
 
                 while (running.get() && !Thread.currentThread().isInterrupted) {
                     val readCount = audioRecord?.read(readChunk, 0, readChunk.size) ?: -1
@@ -108,18 +115,24 @@ class LiveAudioStreamManager(private val context: Context) {
         windowCounter++
         val rms = ringBuffer.computeRms(window)
 
-        // Approved Suggestion 1: Silence Gate (VAD)
         if (rms < SILENCE_RMS_THRESHOLD) {
+            val prev = speakerTracker.currentState()
             Log.d(TAG, "Window #$windowCounter | SILENT (RMS=${"%.4f".format(rms)}) | Skipping ONNX")
             onScoreUpdate?.invoke(
                 LiveScoreUpdate(
                     windowIndex = windowCounter,
                     language = activeLanguage,
                     rawProbability = 0f,
-                    smoothedProbability = recentScores.lastOrNull() ?: 0f,
+                    smoothedProbability = if (prev.activeSpeaker == "Speaker B") prev.speakerBSmoothed ?: 0f else prev.speakerASmoothed,
                     inferenceTimeMs = 0.0,
                     triageZone = "SILENT",
-                    isSilent = true
+                    isSilent = true,
+                    activeSpeaker = prev.activeSpeaker,
+                    speakerASmoothed = prev.speakerASmoothed,
+                    speakerAZone = prev.speakerAZone,
+                    speakerBSmoothed = prev.speakerBSmoothed,
+                    speakerBZone = prev.speakerBZone,
+                    hasSpeakerB = prev.hasSpeakerB
                 )
             )
             return
@@ -128,23 +141,25 @@ class LiveAudioStreamManager(private val context: Context) {
         val engine = onnxEngine ?: return
         val features = extractor.extract(window)
         val result: InferenceResult = engine.predict(features, activeLanguage)
+        val state = speakerTracker.update(features, result.syntheticProbability)
 
-        // Approved Suggestion 4: 3-window moving average smoothing
-        if (recentScores.size >= SMOOTHING_WINDOW) recentScores.removeFirst()
-        recentScores.addLast(result.syntheticProbability)
-        val smoothed = recentScores.average().toFloat()
-
-        val smoothedZone = when {
-            smoothed <= 0.35f -> "REAL"
-            smoothed >= 0.55f -> "SYNTHETIC"
-            else -> "UNCERTAIN"
+        val activeSmoothed = if (state.activeSpeaker == "Speaker B") {
+            state.speakerBSmoothed ?: result.syntheticProbability
+        } else {
+            state.speakerASmoothed
+        }
+        val activeZone = if (state.activeSpeaker == "Speaker B") {
+            state.speakerBZone ?: SpeakerDiarizer.zoneOf(activeSmoothed)
+        } else {
+            state.speakerAZone
         }
 
         Log.i(
             TAG,
-            "Window #$windowCounter | [${result.language}] | " +
+            "Window #$windowCounter | [${state.activeSpeaker}] | " +
                     "Raw: ${"%.3f".format(result.syntheticProbability)} | " +
-                    "Avg3: ${"%.3f".format(smoothed)} ($smoothedZone) | " +
+                    "A: ${"%.2f".format(state.speakerASmoothed)} (${state.speakerAZone}) | " +
+                    "B: ${state.speakerBSmoothed?.let { "%.2f".format(it) } ?: "--"} | " +
                     "Inference: ${"%.2f".format(result.inferenceTimeMs)} ms"
         )
 
@@ -153,10 +168,16 @@ class LiveAudioStreamManager(private val context: Context) {
                 windowIndex = windowCounter,
                 language = result.language,
                 rawProbability = result.syntheticProbability,
-                smoothedProbability = smoothed,
+                smoothedProbability = activeSmoothed,
                 inferenceTimeMs = result.inferenceTimeMs,
-                triageZone = smoothedZone,
-                isSilent = false
+                triageZone = activeZone,
+                isSilent = false,
+                activeSpeaker = state.activeSpeaker,
+                speakerASmoothed = state.speakerASmoothed,
+                speakerAZone = state.speakerAZone,
+                speakerBSmoothed = state.speakerBSmoothed,
+                speakerBZone = state.speakerBZone,
+                hasSpeakerB = state.hasSpeakerB
             )
         )
     }
@@ -172,12 +193,8 @@ class LiveAudioStreamManager(private val context: Context) {
 
     @Synchronized
     private fun cleanupResources() {
-        try {
-            audioRecord?.stop()
-        } catch (_: Exception) {}
-        try {
-            audioRecord?.release()
-        } catch (_: Exception) {}
+        try { audioRecord?.stop() } catch (_: Exception) {}
+        try { audioRecord?.release() } catch (_: Exception) {}
         audioRecord = null
 
         onnxEngine?.close()
