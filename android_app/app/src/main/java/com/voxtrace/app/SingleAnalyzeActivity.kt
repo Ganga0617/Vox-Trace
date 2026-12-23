@@ -20,6 +20,7 @@ import com.voxtrace.app.audio.AudioDecoder
 import com.voxtrace.app.audio.DecodedAudioClip
 import com.voxtrace.app.audio.FeatureExtractor
 import com.voxtrace.app.ml.OnnxInferenceEngine
+import com.voxtrace.app.ui.SpectrogramView
 import java.util.concurrent.Executors
 import java.util.concurrent.atomic.AtomicBoolean
 
@@ -29,6 +30,7 @@ class SingleAnalyzeActivity : AppCompatActivity() {
     private val isRecording = AtomicBoolean(false)
     private var activeLanguage = "english"
     private var currentClip: DecodedAudioClip? = null
+    private var loopTrack: AudioTrack? = null
 
     private lateinit var btnSingleEn: Button
     private lateinit var btnSingleMl: Button
@@ -43,6 +45,8 @@ class SingleAnalyzeActivity : AppCompatActivity() {
     private lateinit var tvSingleConfidence: TextView
     private lateinit var tvSingleRationaleEn: TextView
     private lateinit var tvSingleRationaleMl: TextView
+    private lateinit var spectrogramSingle: SpectrogramView
+    private lateinit var btnSingleStopLoop: Button
     private lateinit var btnToggleBiometrics: Button
     private lateinit var tvSingleBiometrics: TextView
 
@@ -68,6 +72,8 @@ class SingleAnalyzeActivity : AppCompatActivity() {
         tvSingleConfidence = findViewById(R.id.tvSingleConfidence)
         tvSingleRationaleEn = findViewById(R.id.tvSingleRationaleEn)
         tvSingleRationaleMl = findViewById(R.id.tvSingleRationaleMl)
+        spectrogramSingle = findViewById(R.id.spectrogramSingle)
+        btnSingleStopLoop = findViewById(R.id.btnSingleStopLoop)
         btnToggleBiometrics = findViewById(R.id.btnToggleBiometrics)
         tvSingleBiometrics = findViewById(R.id.tvSingleBiometrics)
 
@@ -77,6 +83,17 @@ class SingleAnalyzeActivity : AppCompatActivity() {
         btnSingleRecord.setOnClickListener { toggleRecording() }
         btnSinglePlay.setOnClickListener { playCurrentClip() }
         btnSingleAnalyze.setOnClickListener { analyzeCurrentClip() }
+        btnSingleStopLoop.setOnClickListener {
+            stopLoopPlayback()
+            spectrogramSingle.clearSelection()
+        }
+        spectrogramSingle.onSegmentTapped = { frame ->
+            if (frame == null) {
+                stopLoopPlayback()
+            } else {
+                startLoopPlayback(frame)
+            }
+        }
         btnToggleBiometrics.setOnClickListener {
             val showing = tvSingleBiometrics.visibility == View.VISIBLE
             tvSingleBiometrics.visibility = if (showing) View.GONE else View.VISIBLE
@@ -94,6 +111,7 @@ class SingleAnalyzeActivity : AppCompatActivity() {
     }
 
     private fun decodeSelectedUri(uri: Uri) {
+        stopLoopPlayback()
         tvSingleStatus.text = "Decoding audio in memory..."
         worker.execute {
             try {
@@ -117,6 +135,7 @@ class SingleAnalyzeActivity : AppCompatActivity() {
 
     @SuppressLint("MissingPermission")
     private fun toggleRecording() {
+        stopLoopPlayback()
         if (isRecording.get()) {
             isRecording.set(false)
             btnSingleRecord.text = "🎤 Record Clip"
@@ -168,6 +187,7 @@ class SingleAnalyzeActivity : AppCompatActivity() {
     }
 
     private fun playCurrentClip() {
+        stopLoopPlayback()
         val clip = currentClip ?: return
         worker.execute {
             try {
@@ -201,7 +221,60 @@ class SingleAnalyzeActivity : AppCompatActivity() {
         }
     }
 
+    private fun startLoopPlayback(frame: SpectrogramView.FrameScore) {
+        stopLoopPlayback()
+        val clip = currentClip ?: return
+        val sr = AudioDecoder.TARGET_SAMPLE_RATE
+        // Expand very short 200 ms tap slightly (up to 600 ms total context) so the word is audible
+        val pad = (sr * 0.20f).toInt()
+        val start = (frame.startSample - pad).coerceIn(0, clip.pcm16k.lastIndex)
+        val end = (frame.endSample + pad).coerceIn(start + 1, clip.pcm16k.size)
+        val count = end - start
+        val shorts = ShortArray(count) { i ->
+            (clip.pcm16k[start + i].coerceIn(-1f, 1f) * 32767f).toInt().toShort()
+        }
+
+        try {
+            val track = AudioTrack.Builder()
+                .setAudioAttributes(
+                    AudioAttributes.Builder()
+                        .setUsage(AudioAttributes.USAGE_MEDIA)
+                        .setContentType(AudioAttributes.CONTENT_TYPE_SPEECH)
+                        .build()
+                )
+                .setAudioFormat(
+                    AudioFormat.Builder()
+                        .setEncoding(AudioFormat.ENCODING_PCM_16BIT)
+                        .setSampleRate(sr)
+                        .setChannelMask(AudioFormat.CHANNEL_OUT_MONO)
+                        .build()
+                )
+                .setBufferSizeInBytes(shorts.size * 2)
+                .setTransferMode(AudioTrack.MODE_STATIC)
+                .build()
+            track.write(shorts, 0, shorts.size)
+            track.setLoopPoints(0, count, -1) // Loop indefinitely until stopped
+            track.play()
+            loopTrack = track
+
+            btnSingleStopLoop.visibility = View.VISIBLE
+            btnSingleStopLoop.text = "🔁 Looping ${"%.1f".format(frame.startSec)}s – ${"%.1f".format(frame.endSec)}s  [Tap to Stop]"
+        } catch (e: Exception) {
+            Toast.makeText(this, "Loop playback failed: ${e.message}", Toast.LENGTH_SHORT).show()
+        }
+    }
+
+    private fun stopLoopPlayback() {
+        try { loopTrack?.stop() } catch (_: Exception) {}
+        try { loopTrack?.release() } catch (_: Exception) {}
+        loopTrack = null
+        if (::btnSingleStopLoop.isInitialized) {
+            btnSingleStopLoop.visibility = View.GONE
+        }
+    }
+
     private fun analyzeCurrentClip() {
+        stopLoopPlayback()
         val clip = currentClip ?: return
         btnSingleAnalyze.isEnabled = false
         tvSingleStatus.text = "Running on-device ONNX analysis ($activeLanguage)..."
@@ -211,8 +284,14 @@ class SingleAnalyzeActivity : AppCompatActivity() {
                 val features = FeatureExtractor(AudioDecoder.TARGET_SAMPLE_RATE).extract(clip.pcm16k)
                 engine = OnnxInferenceEngine(applicationContext)
                 val res = engine.predict(features, activeLanguage)
+                // Compute 200 ms spectrogram heatmap frames off the UI thread (Suggestion 3)
+                val frames = SpectrogramView.computeFrames(
+                    clip.pcm16k,
+                    AudioDecoder.TARGET_SAMPLE_RATE,
+                    res.syntheticProbability
+                )
                 runOnUiThread {
-                    renderResult(res.syntheticProbability, res.inferenceTimeMs, features)
+                    renderResult(res.syntheticProbability, res.inferenceTimeMs, features, frames)
                     tvSingleStatus.text = clip.qualityMessage
                     btnSingleAnalyze.isEnabled = true
                 }
@@ -227,8 +306,14 @@ class SingleAnalyzeActivity : AppCompatActivity() {
         }
     }
 
-    private fun renderResult(prob: Float, inferMs: Double, f: FloatArray) {
+    private fun renderResult(
+        prob: Float,
+        inferMs: Double,
+        f: FloatArray,
+        frames: List<SpectrogramView.FrameScore>
+    ) {
         cardSingleResult.visibility = View.VISIBLE
+        spectrogramSingle.setFrames(frames)
         val pctFake = (prob * 100f).toInt().coerceIn(0, 100)
         val pctReal = 100 - pctFake
 
@@ -275,8 +360,15 @@ class SingleAnalyzeActivity : AppCompatActivity() {
         }
     }
 
+    // Suggestion 4: Clean AudioTrack release
+    override fun onPause() {
+        stopLoopPlayback()
+        super.onPause()
+    }
+
     override fun onDestroy() {
         isRecording.set(false)
+        stopLoopPlayback()
         worker.shutdownNow()
         super.onDestroy()
     }

@@ -51,7 +51,7 @@
                 android:textSize="14sp" />
         </LinearLayout>
 
-        <!-- Day 24 Hub Navigation Buttons (48dp+, EN / ML) -->
+        <!-- Day 24 & Day 25 Hub Navigation Buttons (48dp+, EN / ML) -->
         <Button
             android:id="@+id/btnNavSingle"
             android:layout_width="match_parent"
@@ -83,6 +83,19 @@
             android:layout_marginTop="10dp"
             android:backgroundTint="#4338CA"
             android:text="👪 Family Voice Vault  •  കുടുംബ ശബ്ദ ലോക്കർ"
+            android:textAllCaps="false"
+            android:textColor="#FFFFFF"
+            android:textSize="15sp"
+            android:textStyle="bold" />
+
+        <!-- Day 25: Live Call & Mic Tracker (Mirrors Website View 3) -->
+        <Button
+            android:id="@+id/btnNavLiveTracker"
+            android:layout_width="match_parent"
+            android:layout_height="56dp"
+            android:layout_marginTop="10dp"
+            android:backgroundTint="#0369A1"
+            android:text="📡 Live Call &amp; Mic Tracker  •  തത്സമയ നിരീക്ഷണം"
             android:textAllCaps="false"
             android:textColor="#FFFFFF"
             android:textSize="15sp"

@@ -47,7 +47,7 @@ class MainActivity : AppCompatActivity() {
         val btnTestSafeOverlay = findViewById<Button>(R.id.btnTestSafeOverlay)
         val btnTestThreatOverlay = findViewById<Button>(R.id.btnTestThreatOverlay)
 
-        // Day 24 Hub Navigation
+        // Day 24 & Day 25 Hub Navigation
         findViewById<Button>(R.id.btnNavSingle).setOnClickListener {
             startActivity(Intent(this, SingleAnalyzeActivity::class.java))
         }
@@ -56,6 +56,9 @@ class MainActivity : AppCompatActivity() {
         }
         findViewById<Button>(R.id.btnNavVault).setOnClickListener {
             startActivity(Intent(this, FamilyVaultActivity::class.java))
+        }
+        findViewById<Button>(R.id.btnNavLiveTracker).setOnClickListener {
+            startActivity(Intent(this, LiveTrackerActivity::class.java))
         }
 
         btnModelEn.setOnClickListener {

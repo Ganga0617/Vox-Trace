@@ -42,6 +42,11 @@
             android:name=".FamilyVaultActivity"
             android:exported="false" />
 
+        <!-- Day 25: Live Call & Mic Tracker (Mirrors Website View 3) -->
+        <activity
+            android:name=".LiveTrackerActivity"
+            android:exported="false" />
+
         <!-- Day 23: WhatsApp / Telegram Voice Note Share Target (Floating Verdict Card) -->
         <activity
             android:name=".ShareReceiverActivity"

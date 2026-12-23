@@ -1,0 +1,178 @@
+<?xml version="1.0" encoding="utf-8"?>
+<ScrollView xmlns:android="http://schemas.android.com/apk/res/android"
+    android:layout_width="match_parent"
+    android:layout_height="match_parent"
+    android:background="#F8FAFC"
+    android:fillViewport="true">
+
+    <LinearLayout
+        android:layout_width="match_parent"
+        android:layout_height="wrap_content"
+        android:orientation="vertical"
+        android:padding="20dp">
+
+        <TextView
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:text="📡 Live Call &amp; Mic Tracker"
+            android:textColor="#0F172A"
+            android:textSize="24sp"
+            android:textStyle="bold" />
+
+        <TextView
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:layout_marginTop="4dp"
+            android:text="തത്സമയ കോൾ / മൈക്ക് പരിശോധന (2.5s window / 500ms hop)"
+            android:textColor="#475569"
+            android:textSize="14sp" />
+
+        <!-- Model Switch -->
+        <LinearLayout
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:layout_marginTop="14dp"
+            android:orientation="horizontal">
+
+            <Button
+                android:id="@+id/btnLiveModelEn"
+                android:layout_width="0dp"
+                android:layout_height="48dp"
+                android:layout_marginEnd="6dp"
+                android:layout_weight="1"
+                android:backgroundTint="#1E3A8A"
+                android:text="English Model"
+                android:textAllCaps="false"
+                android:textColor="#FFFFFF" />
+
+            <Button
+                android:id="@+id/btnLiveModelMl"
+                android:layout_width="0dp"
+                android:layout_height="48dp"
+                android:layout_marginStart="6dp"
+                android:layout_weight="1"
+                android:backgroundTint="#CBD5E1"
+                android:text="Malayalam (മലയാളം)"
+                android:textAllCaps="false"
+                android:textColor="#0F172A" />
+        </LinearLayout>
+
+        <!-- Live Risk Banner -->
+        <LinearLayout
+            android:id="@+id/bannerLiveRisk"
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:layout_marginTop="14dp"
+            android:background="#E2E8F0"
+            android:orientation="vertical"
+            android:padding="16dp">
+
+            <TextView
+                android:id="@+id/tvTrackerModeBadge"
+                android:layout_width="match_parent"
+                android:layout_height="wrap_content"
+                android:text="STANDBY • തയ്യാറാണ്"
+                android:textColor="#334155"
+                android:textSize="13sp"
+                android:textStyle="bold" />
+
+            <TextView
+                android:id="@+id/tvTrackerVerdictEn"
+                android:layout_width="match_parent"
+                android:layout_height="wrap_content"
+                android:layout_marginTop="6dp"
+                android:text="Select a tracking mode below"
+                android:textColor="#0F172A"
+                android:textSize="20sp"
+                android:textStyle="bold" />
+
+            <TextView
+                android:id="@+id/tvTrackerVerdictMl"
+                android:layout_width="match_parent"
+                android:layout_height="wrap_content"
+                android:layout_marginTop="4dp"
+                android:text="താഴെ കാണുന്ന ഒരു മോഡ് തിരഞ്ഞെടുക്കുക"
+                android:textColor="#334155"
+                android:textSize="15sp"
+                android:textStyle="bold" />
+
+            <TextView
+                android:id="@+id/tvTrackerMetrics"
+                android:layout_width="match_parent"
+                android:layout_height="wrap_content"
+                android:layout_marginTop="8dp"
+                android:text="Raw: -- | Avg3: -- | Inference: -- ms"
+                android:textColor="#475569"
+                android:textSize="13sp" />
+        </LinearLayout>
+
+        <!-- Suggestion 2: Plain-Language Color Legend -->
+        <TextView
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:layout_marginTop="12dp"
+            android:gravity="center"
+            android:text="🟢 Natural Speech    🟡 Unsure    🔴 AI Artifact"
+            android:textColor="#334155"
+            android:textSize="13sp"
+            android:textStyle="bold" />
+
+        <com.voxtrace.app.ui.SpectrogramView
+            android:id="@+id/liveSpectrogram"
+            android:layout_width="match_parent"
+            android:layout_height="150dp"
+            android:layout_marginTop="6dp" />
+
+        <!-- Option 1: Push-to-Record Sliding-Window Check -->
+        <Button
+            android:id="@+id/btnOption1PushRecord"
+            android:layout_width="match_parent"
+            android:layout_height="56dp"
+            android:layout_marginTop="16dp"
+            android:backgroundTint="#0F766E"
+            android:text="Option 1: Push-to-Record Check\n(അമർത്തി റെക്കോർഡ് ചെയ്ത് പരിശോധിക്കുക)"
+            android:textAllCaps="false"
+            android:textColor="#FFFFFF"
+            android:textSize="14sp"
+            android:textStyle="bold" />
+
+        <!-- Option 2: Continuous 2.5s Window / 500ms Hop Monitor -->
+        <Button
+            android:id="@+id/btnOption2Continuous"
+            android:layout_width="match_parent"
+            android:layout_height="56dp"
+            android:layout_marginTop="10dp"
+            android:backgroundTint="#16A34A"
+            android:text="Option 2: Start Continuous Mic Monitor\n(2.5s Window / 500ms Hop തത്സമയ നിരീക്ഷണം)"
+            android:textAllCaps="false"
+            android:textColor="#FFFFFF"
+            android:textSize="14sp"
+            android:textStyle="bold" />
+
+        <!-- Option 3: 1-Click Evaluation Call Simulation -->
+        <Button
+            android:id="@+id/btnOption3Simulation"
+            android:layout_width="match_parent"
+            android:layout_height="56dp"
+            android:layout_marginTop="10dp"
+            android:backgroundTint="#2563EB"
+            android:text="Option 3: 1-Click Call Simulation Demo\n(AI ക്ലോൺ കോൾ സിമുലേഷൻ പരീക്ഷിക്കുക)"
+            android:textAllCaps="false"
+            android:textColor="#FFFFFF"
+            android:textSize="14sp"
+            android:textStyle="bold" />
+
+        <Button
+            android:id="@+id/btnTrackerStopAll"
+            android:layout_width="match_parent"
+            android:layout_height="48dp"
+            android:layout_marginTop="12dp"
+            android:backgroundTint="#DC2626"
+            android:enabled="false"
+            android:text="■ Stop Active Tracker"
+            android:textAllCaps="false"
+            android:textColor="#FFFFFF"
+            android:textStyle="bold" />
+
+    </LinearLayout>
+</ScrollView>

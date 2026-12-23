@@ -2,8 +2,10 @@ package com.voxtrace.app
 
 import android.annotation.SuppressLint
 import android.graphics.Color
+import android.media.AudioAttributes
 import android.media.AudioFormat
 import android.media.AudioRecord
+import android.media.AudioTrack
 import android.media.MediaRecorder
 import android.net.Uri
 import android.os.Bundle
@@ -21,6 +23,7 @@ import com.voxtrace.app.audio.AudioDecoder
 import com.voxtrace.app.audio.DecodedAudioClip
 import com.voxtrace.app.audio.FeatureExtractor
 import com.voxtrace.app.ml.OnnxInferenceEngine
+import com.voxtrace.app.ui.SpectrogramView
 import java.util.concurrent.Executors
 
 class DualCompareActivity : AppCompatActivity() {
@@ -29,6 +32,7 @@ class DualCompareActivity : AppCompatActivity() {
     private var blindMode = false
     private var clipA: DecodedAudioClip? = null
     private var clipB: DecodedAudioClip? = null
+    private var loopTrack: AudioTrack? = null
 
     private lateinit var btnModeLabeled: Button
     private lateinit var btnModeBlind: Button
@@ -40,6 +44,9 @@ class DualCompareActivity : AppCompatActivity() {
     private lateinit var layoutCompareResults: LinearLayout
     private lateinit var tvVerdictA: TextView
     private lateinit var tvVerdictB: TextView
+    private lateinit var spectrogramA: SpectrogramView
+    private lateinit var spectrogramB: SpectrogramView
+    private lateinit var btnDualStopLoop: Button
     private lateinit var tableDeltaMetrics: TableLayout
     private lateinit var tvCompareSummary: TextView
 
@@ -64,6 +71,9 @@ class DualCompareActivity : AppCompatActivity() {
         layoutCompareResults = findViewById(R.id.layoutCompareResults)
         tvVerdictA = findViewById(R.id.tvVerdictA)
         tvVerdictB = findViewById(R.id.tvVerdictB)
+        spectrogramA = findViewById(R.id.spectrogramA)
+        spectrogramB = findViewById(R.id.spectrogramB)
+        btnDualStopLoop = findViewById(R.id.btnDualStopLoop)
         tableDeltaMetrics = findViewById(R.id.tableDeltaMetrics)
         tvCompareSummary = findViewById(R.id.tvCompareSummary)
 
@@ -74,6 +84,20 @@ class DualCompareActivity : AppCompatActivity() {
         findViewById<Button>(R.id.btnRecA).setOnClickListener { recordThreeSeconds(true) }
         findViewById<Button>(R.id.btnRecB).setOnClickListener { recordThreeSeconds(false) }
         btnCompareNow.setOnClickListener { compareClips() }
+
+        btnDualStopLoop.setOnClickListener {
+            stopLoopPlayback()
+            spectrogramA.clearSelection()
+            spectrogramB.clearSelection()
+        }
+        spectrogramA.onSegmentTapped = { frame ->
+            spectrogramB.clearSelection()
+            if (frame == null) stopLoopPlayback() else startLoopPlayback(clipA, "Sample A", frame)
+        }
+        spectrogramB.onSegmentTapped = { frame ->
+            spectrogramA.clearSelection()
+            if (frame == null) stopLoopPlayback() else startLoopPlayback(clipB, "Sample B", frame)
+        }
     }
 
     private fun setMode(isBlind: Boolean) {
@@ -88,6 +112,7 @@ class DualCompareActivity : AppCompatActivity() {
     }
 
     private fun decodeClip(uri: Uri, isA: Boolean) {
+        stopLoopPlayback()
         val statusView = if (isA) tvStatusA else tvStatusB
         statusView.text = "Decoding..."
         worker.execute {
@@ -106,6 +131,7 @@ class DualCompareActivity : AppCompatActivity() {
 
     @SuppressLint("MissingPermission")
     private fun recordThreeSeconds(isA: Boolean) {
+        stopLoopPlayback()
         val statusView = if (isA) tvStatusA else tvStatusB
         statusView.text = "Recording 3s..."
         worker.execute {
@@ -144,7 +170,57 @@ class DualCompareActivity : AppCompatActivity() {
         }
     }
 
+    private fun startLoopPlayback(clip: DecodedAudioClip?, label: String, frame: SpectrogramView.FrameScore) {
+        stopLoopPlayback()
+        if (clip == null) return
+        val sr = AudioDecoder.TARGET_SAMPLE_RATE
+        val pad = (sr * 0.20f).toInt()
+        val start = (frame.startSample - pad).coerceIn(0, clip.pcm16k.lastIndex)
+        val end = (frame.endSample + pad).coerceIn(start + 1, clip.pcm16k.size)
+        val count = end - start
+        val shorts = ShortArray(count) { i ->
+            (clip.pcm16k[start + i].coerceIn(-1f, 1f) * 32767f).toInt().toShort()
+        }
+        try {
+            val track = AudioTrack.Builder()
+                .setAudioAttributes(
+                    AudioAttributes.Builder()
+                        .setUsage(AudioAttributes.USAGE_MEDIA)
+                        .setContentType(AudioAttributes.CONTENT_TYPE_SPEECH)
+                        .build()
+                )
+                .setAudioFormat(
+                    AudioFormat.Builder()
+                        .setEncoding(AudioFormat.ENCODING_PCM_16BIT)
+                        .setSampleRate(sr)
+                        .setChannelMask(AudioFormat.CHANNEL_OUT_MONO)
+                        .build()
+                )
+                .setBufferSizeInBytes(shorts.size * 2)
+                .setTransferMode(AudioTrack.MODE_STATIC)
+                .build()
+            track.write(shorts, 0, shorts.size)
+            track.setLoopPoints(0, count, -1)
+            track.play()
+            loopTrack = track
+            btnDualStopLoop.visibility = View.VISIBLE
+            btnDualStopLoop.text = "🔁 Looping $label (${"%.1f".format(frame.startSec)}s–${"%.1f".format(frame.endSec)}s)  [Tap to Stop]"
+        } catch (e: Exception) {
+            Toast.makeText(this, "Loop failed: ${e.message}", Toast.LENGTH_SHORT).show()
+        }
+    }
+
+    private fun stopLoopPlayback() {
+        try { loopTrack?.stop() } catch (_: Exception) {}
+        try { loopTrack?.release() } catch (_: Exception) {}
+        loopTrack = null
+        if (::btnDualStopLoop.isInitialized) {
+            btnDualStopLoop.visibility = View.GONE
+        }
+    }
+
     private fun compareClips() {
+        stopLoopPlayback()
         val a = clipA ?: return
         val b = clipB ?: return
         btnCompareNow.isEnabled = false
@@ -160,8 +236,11 @@ class DualCompareActivity : AppCompatActivity() {
                 val rA = engine.predict(fA, lang)
                 val rB = engine.predict(fB, lang)
 
+                val framesA = SpectrogramView.computeFrames(a.pcm16k, AudioDecoder.TARGET_SAMPLE_RATE, rA.syntheticProbability)
+                val framesB = SpectrogramView.computeFrames(b.pcm16k, AudioDecoder.TARGET_SAMPLE_RATE, rB.syntheticProbability)
+
                 runOnUiThread {
-                    renderComparison(rA.syntheticProbability, rB.syntheticProbability, fA, fB)
+                    renderComparison(rA.syntheticProbability, rB.syntheticProbability, fA, fB, framesA, framesB)
                     btnCompareNow.isEnabled = true
                 }
             } catch (e: Exception) {
@@ -175,10 +254,19 @@ class DualCompareActivity : AppCompatActivity() {
         }
     }
 
-    private fun renderComparison(probA: Float, probB: Float, fA: FloatArray, fB: FloatArray) {
+    private fun renderComparison(
+        probA: Float,
+        probB: Float,
+        fA: FloatArray,
+        fB: FloatArray,
+        framesA: List<SpectrogramView.FrameScore>,
+        framesB: List<SpectrogramView.FrameScore>
+    ) {
         layoutCompareResults.visibility = View.VISIBLE
         styleVerdictCard(tvVerdictA, if (blindMode) "Sample A" else "Reference (A)", probA)
         styleVerdictCard(tvVerdictB, if (blindMode) "Sample B" else "Suspect (B)", probB)
+        spectrogramA.setFrames(framesA)
+        spectrogramB.setFrames(framesB)
 
         tableDeltaMetrics.removeAllViews()
         addTableRow("Metric", "A", "B", "Δ (B-A)", true)
@@ -251,7 +339,13 @@ class DualCompareActivity : AppCompatActivity() {
         tableDeltaMetrics.addView(row)
     }
 
+    override fun onPause() {
+        stopLoopPlayback()
+        super.onPause()
+    }
+
     override fun onDestroy() {
+        stopLoopPlayback()
         worker.shutdownNow()
         super.onDestroy()
     }
