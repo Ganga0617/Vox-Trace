@@ -214,11 +214,12 @@ ENGLISH_BACKUP_MODEL_PATH = MODEL_DIR / "forensic_model_v1_english_backup.joblib
 MULTILINGUAL_MODEL_PATH = MODEL_DIR / "forensic_model_multilingual.joblib"
 
 # --- Streamlit Page Configuration ---
+# Changed initial_sidebar_state to "auto" so mobile starts collapsed with zero overlap
 st.set_page_config(
     page_title=APP_TITLE,
     page_icon=APP_ICON,
     layout=LAYOUT,
-    initial_sidebar_state="expanded"
+    initial_sidebar_state="auto"
 )
 
 # --- State Management ---
@@ -328,18 +329,46 @@ header [data-testid="stToolbar"] {{display: none;}}
     color: var(--text-primary) !important;
 }}
 
-/* Persistent Accessible Sidebar */
-section[data-testid="stSidebar"] {{
-    display: block !important;
-    visibility: visible !important;
-    min-width: 280px !important;
-    max-width: 320px !important;
-    background-color: var(--sidebar-bg) !important;
-    border-right: 2px solid var(--card-border) !important;
+/* Desktop (>= 768px): Persistent Accessible Sidebar */
+@media (min-width: 768px) {{
+    section[data-testid="stSidebar"] {{
+        display: block !important;
+        visibility: visible !important;
+        min-width: 280px !important;
+        max-width: 320px !important;
+        background-color: var(--sidebar-bg) !important;
+        border-right: 2px solid var(--card-border) !important;
+    }}
+    button[data-testid="baseButton-header"] {{
+        display: none !important;
+    }}
 }}
 
-button[data-testid="baseButton-header"] {{
-    display: none !important;
+/* Mobile (< 768px): Collapsible Sidebar & Compact Padding */
+@media (max-width: 767px) {{
+    section[data-testid="stSidebar"] {{
+        min-width: unset !important;
+        max-width: 85vw !important;
+        background-color: var(--sidebar-bg) !important;
+    }}
+    button[data-testid="baseButton-header"] {{
+        display: flex !important;
+        visibility: visible !important;
+    }}
+    .block-container {{
+        padding-left: 1rem !important;
+        padding-right: 1rem !important;
+        padding-top: 2.5rem !important;
+    }}
+    html, body, .stMarkdown, p, label, div {{
+        font-size: 16px !important;
+    }}
+    h1 {{
+        font-size: 1.65rem !important;
+    }}
+    h2 {{
+        font-size: 1.35rem !important;
+    }}
 }}
 
 /* Base Typography: 18px+ WCAG 2.1 AA */
