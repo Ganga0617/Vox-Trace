@@ -4,51 +4,139 @@
     android:layout_height="wrap_content"
     android:padding="6dp">
 
-    <!-- STATE 1: Compact Green Safe Shield -->
+    <!-- STATE 0: Waiting / Blocked / Post-Call Armed / Uncertain (Bilingual EN + ML) -->
+    <LinearLayout
+        android:id="@+id/containerStatus"
+        android:layout_width="320dp"
+        android:layout_height="wrap_content"
+        android:background="#1E293B"
+        android:elevation="10dp"
+        android:orientation="vertical"
+        android:padding="12dp"
+        android:visibility="visible">
+
+        <LinearLayout
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:gravity="center_vertical"
+            android:orientation="horizontal">
+
+            <TextView
+                android:id="@+id/tvStatusIcon"
+                android:layout_width="wrap_content"
+                android:layout_height="wrap_content"
+                android:text="🔵"
+                android:textSize="20sp" />
+
+            <LinearLayout
+                android:layout_width="0dp"
+                android:layout_height="wrap_content"
+                android:layout_marginStart="8dp"
+                android:layout_weight="1"
+                android:orientation="vertical">
+
+                <TextView
+                    android:id="@+id/tvStatusTextEn"
+                    android:layout_width="match_parent"
+                    android:layout_height="wrap_content"
+                    android:text="Looking for caller voice..."
+                    android:textColor="#FFFFFF"
+                    android:textSize="15sp"
+                    android:textStyle="bold" />
+
+                <TextView
+                    android:id="@+id/tvStatusTextMl"
+                    android:layout_width="match_parent"
+                    android:layout_height="wrap_content"
+                    android:layout_marginTop="2dp"
+                    android:text="കോളർ ശബ്ദം പരിശോധിക്കുന്നു..."
+                    android:textColor="#E2E8F0"
+                    android:textSize="13sp"
+                    android:textStyle="bold" />
+            </LinearLayout>
+
+            <TextView
+                android:id="@+id/btnDismissStatus"
+                android:layout_width="wrap_content"
+                android:layout_height="wrap_content"
+                android:paddingStart="8dp"
+                android:paddingEnd="4dp"
+                android:text="✕"
+                android:textColor="#FFFFFF"
+                android:textSize="18sp"
+                android:textStyle="bold" />
+        </LinearLayout>
+
+        <!-- One-tap bypass for unavoidable situations (public place, bus, office) -->
+        <Button
+            android:id="@+id/btnPostCallOnly"
+            android:layout_width="match_parent"
+            android:layout_height="44dp"
+            android:layout_marginTop="10dp"
+            android:backgroundTint="#FFFFFF"
+            android:text="🔇 Post-Call Only / സ്പീക്കർ വേണ്ട"
+            android:textAllCaps="false"
+            android:textColor="#1E293B"
+            android:textSize="13sp"
+            android:textStyle="bold"
+            android:visibility="gone" />
+    </LinearLayout>
+
+    <!-- STATE 1: Green Safe Shield (ONLY shown after voiced ONNX score <= 0.35) -->
     <LinearLayout
         android:id="@+id/containerSafe"
-        android:layout_width="wrap_content"
+        android:layout_width="300dp"
         android:layout_height="wrap_content"
         android:background="#15803D"
         android:elevation="8dp"
         android:gravity="center_vertical"
         android:orientation="horizontal"
-        android:paddingStart="14dp"
-        android:paddingTop="10dp"
-        android:paddingEnd="10dp"
-        android:paddingBottom="10dp"
-        android:visibility="visible">
+        android:padding="12dp"
+        android:visibility="gone">
 
         <TextView
             android:layout_width="wrap_content"
             android:layout_height="wrap_content"
             android:text="🟢"
-            android:textSize="18sp" />
+            android:textSize="20sp" />
 
-        <TextView
-            android:id="@+id/tvSafeText"
-            android:layout_width="wrap_content"
+        <LinearLayout
+            android:layout_width="0dp"
             android:layout_height="wrap_content"
             android:layout_marginStart="8dp"
-            android:text="Voice Verified — Human"
-            android:textColor="#FFFFFF"
-            android:textSize="15sp"
-            android:textStyle="bold" />
+            android:layout_weight="1"
+            android:orientation="vertical">
+
+            <TextView
+                android:layout_width="match_parent"
+                android:layout_height="wrap_content"
+                android:text="Voice Verified — Human"
+                android:textColor="#FFFFFF"
+                android:textSize="15sp"
+                android:textStyle="bold" />
+
+            <TextView
+                android:layout_width="match_parent"
+                android:layout_height="wrap_content"
+                android:text="യഥാർത്ഥ മനുഷ്യ ശബ്ദം"
+                android:textColor="#DCFCE7"
+                android:textSize="13sp"
+                android:textStyle="bold" />
+        </LinearLayout>
 
         <TextView
             android:id="@+id/btnDismissSafe"
             android:layout_width="wrap_content"
             android:layout_height="wrap_content"
-            android:layout_marginStart="12dp"
-            android:paddingStart="6dp"
-            android:paddingEnd="6dp"
+            android:paddingStart="8dp"
+            android:paddingEnd="4dp"
             android:text="✕"
             android:textColor="#DCFCE7"
-            android:textSize="16sp"
+            android:textSize="18sp"
             android:textStyle="bold" />
     </LinearLayout>
 
-    <!-- STATE 2: High-Contrast Flashing Red Threat Card (>= 0.65) -->
+    <!-- STATE 2: Red Threat Card (ONLY shown after voiced ONNX score >= 0.55) -->
     <LinearLayout
         android:id="@+id/containerThreat"
         android:layout_width="320dp"
@@ -60,24 +148,22 @@
         android:visibility="gone">
 
         <TextView
-            android:id="@+id/tvThreatTitle"
             android:layout_width="match_parent"
             android:layout_height="wrap_content"
             android:gravity="center"
             android:text="🚨 AI VOICE CLONE DETECTED!\nDO NOT SEND MONEY"
             android:textColor="#FFFFFF"
-            android:textSize="20sp"
+            android:textSize="19sp"
             android:textStyle="bold" />
 
         <TextView
-            android:id="@+id/tvThreatMalayalam"
             android:layout_width="match_parent"
             android:layout_height="wrap_content"
-            android:layout_marginTop="8dp"
+            android:layout_marginTop="6dp"
             android:gravity="center"
             android:text="🚨 AI ശബ്ദ തട്ടിപ്പ് കണ്ടെത്തി!\nപണം അയക്കരുത്"
             android:textColor="#FEF08A"
-            android:textSize="18sp"
+            android:textSize="17sp"
             android:textStyle="bold" />
 
         <TextView
@@ -86,7 +172,7 @@
             android:layout_height="wrap_content"
             android:layout_marginTop="8dp"
             android:gravity="center"
-            android:text="Synthetic Risk: 88%"
+            android:text="Synthetic Risk: --%"
             android:textColor="#FEE2E2"
             android:textSize="15sp"
             android:textStyle="bold" />
@@ -97,10 +183,10 @@
             android:layout_height="48dp"
             android:layout_marginTop="12dp"
             android:backgroundTint="#FFFFFF"
-            android:text="Dismiss Warning"
+            android:text="Dismiss Warning / മുന്നറിയിപ്പ് അടയ്ക്കുക"
             android:textAllCaps="false"
             android:textColor="#B91C1C"
-            android:textSize="16sp"
+            android:textSize="14sp"
             android:textStyle="bold" />
     </LinearLayout>
 

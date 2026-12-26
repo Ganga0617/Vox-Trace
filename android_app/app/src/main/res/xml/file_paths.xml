@@ -1,6 +1,20 @@
 <?xml version="1.0" encoding="utf-8"?>
 <paths xmlns:android="http://schemas.android.com/apk/res/android">
+    <!-- BSA / Section 65B Legal Dossier PDFs (context.cacheDir/reports) -->
     <cache-path
-        name="forensic_reports"
+        name="reports"
         path="reports/" />
+    <cache-path
+        name="cache_files"
+        path="." />
+
+    <!-- Offline Pilot Feedback CSV (context.getExternalFilesDir(null)) -->
+    <external-files-path
+        name="external_files"
+        path="." />
+
+    <!-- Fallback internal files directory (context.filesDir) -->
+    <files-path
+        name="internal_files"
+        path="." />
 </paths>

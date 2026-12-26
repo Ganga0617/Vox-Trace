@@ -1,7 +1,7 @@
 <?xml version="1.0" encoding="utf-8"?>
 <manifest xmlns:android="http://schemas.android.com/apk/res/android">
 
-    <!-- Day 19, 20 & 22 Required Permissions (Zero INTERNET permission = local on-device privacy) -->
+    <!-- Core Permissions (Zero INTERNET permission = local on-device privacy) -->
     <uses-permission android:name="android.permission.RECORD_AUDIO" />
     <uses-permission android:name="android.permission.READ_PHONE_STATE" />
     <uses-permission android:name="android.permission.SYSTEM_ALERT_WINDOW" />
@@ -9,6 +9,12 @@
     <uses-permission android:name="android.permission.FOREGROUND_SERVICE_MICROPHONE" />
     <uses-permission android:name="android.permission.POST_NOTIFICATIONS" />
     <uses-permission android:name="android.permission.VIBRATE" />
+
+    <!-- Post-Call Auto-Scan Permissions (Reading recordings created by the Phone app) -->
+    <uses-permission android:name="android.permission.READ_MEDIA_AUDIO" />
+    <uses-permission
+        android:name="android.permission.READ_EXTERNAL_STORAGE"
+        android:maxSdkVersion="32" />
 
     <application
         android:allowBackup="true"
@@ -31,7 +37,6 @@
             android:name=".MainActivity"
             android:exported="false" />
 
-        <!-- Day 24: Dedicated Screens (Mirroring Website Views 1 & 2 + Family Vault) -->
         <activity
             android:name=".SingleAnalyzeActivity"
             android:exported="false" />
@@ -41,13 +46,11 @@
         <activity
             android:name=".FamilyVaultActivity"
             android:exported="false" />
-
-        <!-- Day 25: Live Call & Mic Tracker (Mirrors Website View 3) -->
         <activity
             android:name=".LiveTrackerActivity"
             android:exported="false" />
 
-        <!-- Day 23: WhatsApp / Telegram Voice Note Share Target (Floating Verdict Card) -->
+        <!-- WhatsApp / Telegram Voice Note Share Target -->
         <activity
             android:name=".ShareReceiverActivity"
             android:exported="true"
@@ -67,20 +70,20 @@
             </intent-filter>
         </activity>
 
-        <!-- Day 20: Persistent Foreground Call Monitoring Service -->
+        <!-- Persistent Foreground Call Monitoring Service -->
         <service
             android:name=".ForensicMonitorService"
             android:enabled="true"
             android:exported="false"
             android:foregroundServiceType="microphone" />
 
-        <!-- Day 22: Truecaller-Style Floating Heads-Up Alert Overlay -->
+        <!-- Floating Heads-Up Alert Overlay -->
         <service
             android:name=".FloatingOverlayService"
             android:enabled="true"
             android:exported="false" />
 
-        <!-- Day 20: Automatic Call State Broadcast Receiver -->
+        <!-- Automatic Call State Broadcast Receiver -->
         <receiver
             android:name=".CallStateReceiver"
             android:enabled="true"
@@ -90,7 +93,7 @@
             </intent-filter>
         </receiver>
 
-        <!-- Day 26: Secure FileProvider for Sharing Offline BSA / Section 65B PDF Dossiers -->
+        <!-- Secure FileProvider for Sharing Offline PDF Dossiers & Pilot Feedback CSV -->
         <provider
             android:name="androidx.core.content.FileProvider"
             android:authorities="${applicationId}.fileprovider"

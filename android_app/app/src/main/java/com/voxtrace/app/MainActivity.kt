@@ -3,6 +3,7 @@ package com.voxtrace.app
 import android.Manifest
 import android.content.Intent
 import android.content.pm.PackageManager
+import android.content.res.Configuration
 import android.graphics.Color
 import android.net.Uri
 import android.os.Build
@@ -10,18 +11,27 @@ import android.os.Bundle
 import android.os.Handler
 import android.os.Looper
 import android.provider.Settings
+import android.widget.ArrayAdapter
 import android.widget.Button
+import android.widget.CheckBox
+import android.widget.EditText
 import android.widget.LinearLayout
+import android.widget.ScrollView
+import android.widget.Spinner
 import android.widget.TextView
 import android.widget.Toast
 import androidx.activity.result.contract.ActivityResultContracts
+import androidx.appcompat.app.AlertDialog
 import androidx.appcompat.app.AppCompatActivity
 import androidx.core.content.ContextCompat
+import com.voxtrace.app.audio.CallRecordingWatcher
+import com.voxtrace.app.util.FeedbackLogger
 
 class MainActivity : AppCompatActivity() {
 
     private var isMonitoring = false
     private val mainHandler = Handler(Looper.getMainLooper())
+    private lateinit var tvFeedbackCount: TextView
 
     private val requestNotificationPermission =
         registerForActivityResult(ActivityResultContracts.RequestPermission()) { /* Handled gracefully */ }
@@ -46,6 +56,11 @@ class MainActivity : AppCompatActivity() {
         val btnToggleLive = findViewById<Button>(R.id.btnToggleLive)
         val btnTestSafeOverlay = findViewById<Button>(R.id.btnTestSafeOverlay)
         val btnTestThreatOverlay = findViewById<Button>(R.id.btnTestThreatOverlay)
+
+        tvFeedbackCount = findViewById(R.id.tvFeedbackCount)
+        val btnLogFeedback = findViewById<Button>(R.id.btnLogFeedback)
+        val btnExportFeedbackCsv = findViewById<Button>(R.id.btnExportFeedbackCsv)
+        refreshFeedbackCount()
 
         // Day 24 & Day 25 Hub Navigation
         findViewById<Button>(R.id.btnNavSingle).setOnClickListener {
@@ -111,6 +126,20 @@ class MainActivity : AppCompatActivity() {
             }, 3_000L)
         }
 
+        btnLogFeedback.setOnClickListener { showFeedbackDialog() }
+        btnExportFeedbackCsv.setOnClickListener {
+            val count = FeedbackLogger.getEntryCount(this)
+            if (count <= 0) {
+                Toast.makeText(
+                    this,
+                    "No feedback saved yet. Tap 'Give Feedback' first.",
+                    Toast.LENGTH_SHORT
+                ).show()
+            } else {
+                FeedbackLogger.shareFeedbackCsv(this)
+            }
+        }
+
         ForensicMonitorService.liveListener = { update ->
             runOnUiThread {
                 if (update.isSilent) {
@@ -133,6 +162,130 @@ class MainActivity : AppCompatActivity() {
         }
 
         CallStateReceiver.registerListener(this)
+        handlePostCallReportIntent(intent)
+    }
+
+    override fun onNewIntent(intent: Intent) {
+        super.onNewIntent(intent)
+        setIntent(intent)
+        handlePostCallReportIntent(intent)
+    }
+
+    private fun handlePostCallReportIntent(incomingIntent: Intent?) {
+        if (incomingIntent?.getBooleanExtra(CallRecordingWatcher.EXTRA_SHOW_POST_CALL_REPORT, false) != true) {
+            return
+        }
+
+        val title = incomingIntent.getStringExtra(CallRecordingWatcher.EXTRA_POST_CALL_TITLE)
+            ?: "Last Call Analysis"
+        val details = incomingIntent.getStringExtra(CallRecordingWatcher.EXTRA_POST_CALL_DETAILS)
+            ?: "No details available."
+
+        // Clear the flag so rotating the screen doesn't re-open the dialog
+        incomingIntent.removeExtra(CallRecordingWatcher.EXTRA_SHOW_POST_CALL_REPORT)
+
+        AlertDialog.Builder(this)
+            .setTitle(title)
+            .setMessage(details)
+            .setPositiveButton("Close / അടയ്ക്കുക", null)
+            .show()
+    }
+
+    private fun showFeedbackDialog() {
+        val scroll = ScrollView(this)
+        val container = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            setPadding(48, 28, 48, 12)
+        }
+        scroll.addView(container)
+
+        val isDarkMode = (resources.configuration.uiMode and Configuration.UI_MODE_NIGHT_MASK) ==
+                Configuration.UI_MODE_NIGHT_YES
+        val labelColor = if (isDarkMode) Color.parseColor("#E2E8F0") else Color.parseColor("#334155")
+
+        fun addLabel(text: String) {
+            container.addView(
+                TextView(this).apply {
+                    this.text = text
+                    textSize = 14f
+                    setTextColor(labelColor)
+                    setPadding(0, 14, 0, 4)
+                }
+            )
+        }
+
+        fun makeSpinner(options: Array<String>): Spinner = Spinner(this).apply {
+            adapter = ArrayAdapter(
+                this@MainActivity,
+                android.R.layout.simple_spinner_dropdown_item,
+                options
+            )
+        }
+
+        addLabel("Age Group / പ്രായപരിധി")
+        val spAge = makeSpinner(arrayOf("18-30", "31-50", "51-65", "65+"))
+        container.addView(spAge)
+
+        addLabel("Clip Language / ഭാഷ")
+        val spLang = makeSpinner(arrayOf("Malayalam", "English", "Mixed"))
+        container.addView(spLang)
+
+        addLabel("Your Guess by Ear / നിങ്ങളുടെ അനുമാനം")
+        val spGuess = makeSpinner(arrayOf("Human", "AI", "Unsure"))
+        container.addView(spGuess)
+
+        addLabel("VoxTrace Verdict / ആപ്പിന്റെ ഫലം")
+        val spVerdict = makeSpinner(arrayOf("REAL", "SYNTHETIC", "UNCERTAIN"))
+        container.addView(spVerdict)
+
+        val cbChanged = CheckBox(this).apply {
+            text = "VoxTrace changed my judgment\n(ആപ്പ് എന്റെ തീരുമാനം മാറ്റി)"
+            setTextColor(labelColor)
+            setPadding(0, 14, 0, 8)
+        }
+        container.addView(cbChanged)
+
+        addLabel("Ease of Use (1 = Confusing, 5 = Very Easy)")
+        val spRating = makeSpinner(arrayOf("5", "4", "3", "2", "1"))
+        container.addView(spRating)
+
+        addLabel("Short Note (optional) / അഭിപ്രായം")
+        val etNote = EditText(this).apply {
+            hint = "e.g., Clear alert for parents"
+            setTextColor(labelColor)
+            setHintTextColor(if (isDarkMode) Color.parseColor("#94A3B8") else Color.parseColor("#64748B"))
+            minLines = 2
+        }
+        container.addView(etNote)
+
+        AlertDialog.Builder(this)
+            .setTitle("📝 Pilot Feedback / അഭിപ്രായം")
+            .setView(scroll)
+            .setPositiveButton("Save / സേവ് ചെയ്യുക") { _, _ ->
+                FeedbackLogger.logEntry(
+                    context = this,
+                    ageGroup = spAge.selectedItem.toString(),
+                    language = spLang.selectedItem.toString(),
+                    earGuess = spGuess.selectedItem.toString(),
+                    voxtraceVerdict = spVerdict.selectedItem.toString(),
+                    changedJudgment = cbChanged.isChecked,
+                    easeRating = spRating.selectedItem.toString().toInt(),
+                    note = etNote.text.toString()
+                )
+                refreshFeedbackCount()
+                Toast.makeText(
+                    this,
+                    "Feedback saved offline! (voxtrace_pilot_feedback.csv)",
+                    Toast.LENGTH_LONG
+                ).show()
+            }
+            .setNegativeButton("Cancel", null)
+            .show()
+    }
+
+    private fun refreshFeedbackCount() {
+        val count = FeedbackLogger.getEntryCount(this)
+        tvFeedbackCount.text = "Pilot Feedback Logged: $count entries (Offline CSV)"
     }
 
     private fun ensureOverlayPermission(): Boolean {

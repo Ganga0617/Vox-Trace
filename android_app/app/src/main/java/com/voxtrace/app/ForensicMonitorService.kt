@@ -12,6 +12,7 @@ import android.os.Build
 import android.os.IBinder
 import android.util.Log
 import androidx.core.app.NotificationCompat
+import com.voxtrace.app.audio.CallRecordingWatcher
 import com.voxtrace.app.audio.LiveAudioStreamManager
 import com.voxtrace.app.audio.LiveScoreUpdate
 import java.util.concurrent.atomic.AtomicBoolean
@@ -25,6 +26,10 @@ class ForensicMonitorService : Service() {
 
         const val ACTION_START = "com.voxtrace.app.ACTION_START_MONITOR"
         const val ACTION_STOP = "com.voxtrace.app.ACTION_STOP_MONITOR"
+
+        private const val SILENT_WINDOWS_INITIAL_PROMPT = 6    // ~3.0 s of RMS=0.0000
+        private const val SILENT_WINDOWS_FOLLOW_UP = 26        // ~13.0 s total (10s after initial prompt)
+        private const val MIN_VOICED_FOR_VERDICT = 2           // ~3.0–3.5 s voiced audio (within first 5s)
 
         private val isRunning = AtomicBoolean(false)
 
@@ -54,31 +59,33 @@ class ForensicMonitorService : Service() {
     }
 
     private var streamManager: LiveAudioStreamManager? = null
-    private var lastOverlayThreatState: Boolean? = null
+    private var consecutiveSilentWindows = 0
+    private var voicedWindowsEvaluated = 0
+    private var initialSpeakerPromptSent = false
+    private var followUpReminderSent = false
 
     override fun onCreate() {
         super.onCreate()
         createNotificationChannel()
-        Log.i(TAG, "Service created.")
     }
 
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
         when (intent?.action) {
             ACTION_STOP -> {
-                Log.i(TAG, "Stop action received — initiating clean teardown.")
+                CallRecordingWatcher.onCallEnded(applicationContext, activeLanguage)
                 teardownAndStop()
                 return START_NOT_STICKY
             }
             ACTION_START, null -> {
                 if (isRunning.compareAndSet(false, true)) {
-                    Log.i(TAG, "Starting Foreground Service + ONNX Audio Stream + Floating Overlay.")
+                    resetCounters()
+                    FloatingOverlayService.resetAlertState()
                     promoteToForeground()
-                    lastOverlayThreatState = null
-                    FloatingOverlayService.showSafe(applicationContext)
+                    CallRecordingWatcher.armForCall(applicationContext)
+                    FloatingOverlayService.showListening(applicationContext)
                     startLiveAudioPipeline()
                 } else {
                     streamManager?.activeLanguage = activeLanguage
-                    Log.w(TAG, "Service already running — ignoring duplicate start signal.")
                 }
             }
         }
@@ -89,22 +96,66 @@ class ForensicMonitorService : Service() {
         streamManager = LiveAudioStreamManager(applicationContext).apply {
             activeLanguage = ForensicMonitorService.activeLanguage
             onScoreUpdate = { update ->
+                handleOverlayAndFeedback(update)
                 liveListener?.invoke(update)
-
-                // Day 22: Trigger floating overlay based on smoothed synthetic risk
-                if (!update.isSilent) {
-                    val isThreat = update.smoothedProbability >= FloatingOverlayService.THREAT_THRESHOLD
-                    if (isThreat) {
-                        lastOverlayThreatState = true
-                        FloatingOverlayService.showThreat(applicationContext, update.smoothedProbability)
-                    } else if (lastOverlayThreatState != false) {
-                        lastOverlayThreatState = false
-                        FloatingOverlayService.showSafe(applicationContext)
-                    }
-                }
             }
             start()
         }
+    }
+
+    private fun handleOverlayAndFeedback(update: LiveScoreUpdate) {
+        if (update.isSilent) {
+            consecutiveSilentWindows++
+            if (voicedWindowsEvaluated == 0 && !FloatingOverlayService.isPostCallOnlyForCurrentCall) {
+                when {
+                    consecutiveSilentWindows >= SILENT_WINDOWS_FOLLOW_UP && !followUpReminderSent -> {
+                        followUpReminderSent = true
+                        FloatingOverlayService.showAudioBlocked(applicationContext, isFollowUp = true)
+                    }
+                    consecutiveSilentWindows >= SILENT_WINDOWS_INITIAL_PROMPT && !initialSpeakerPromptSent -> {
+                        initialSpeakerPromptSent = true
+                        FloatingOverlayService.showAudioBlocked(applicationContext, isFollowUp = false)
+                    }
+                }
+            }
+            return
+        }
+
+        // Voiced speech reached the ONNX model
+        consecutiveSilentWindows = 0
+        voicedWindowsEvaluated++
+
+        if (voicedWindowsEvaluated < MIN_VOICED_FOR_VERDICT) {
+            FloatingOverlayService.showListening(
+                applicationContext,
+                en = "Analyzing caller voice...",
+                ml = "ശബ്ദം വിശകലനം ചെയ്യുന്നു..."
+            )
+            return
+        }
+
+        when (update.triageZone) {
+            "SYNTHETIC" -> FloatingOverlayService.showThreat(applicationContext, update.smoothedProbability)
+            "REAL" -> FloatingOverlayService.showSafe(applicationContext)
+            else -> {
+                FloatingOverlayService.showListening(
+                    applicationContext,
+                    en = "Uncertain — Checking voice... (${(update.smoothedProbability * 100).toInt()}%)",
+                    ml = "സംശയാസ്പദം — ശബ്ദം പരിശോധിക്കുന്നു..."
+                )
+                FloatingOverlayService.playFeedbackForState(
+                    applicationContext,
+                    FloatingOverlayService.STATE_UNCERTAIN
+                )
+            }
+        }
+    }
+
+    private fun resetCounters() {
+        consecutiveSilentWindows = 0
+        voicedWindowsEvaluated = 0
+        initialSpeakerPromptSent = false
+        followUpReminderSent = false
     }
 
     private fun promoteToForeground() {
@@ -121,17 +172,13 @@ class ForensicMonitorService : Service() {
     }
 
     private fun buildNotification(): Notification {
-        val openAppIntent = Intent(this, MainActivity::class.java)
-        val openPendingIntent = PendingIntent.getActivity(
-            this, 0, openAppIntent,
+        val openIntent = PendingIntent.getActivity(
+            this, 0, Intent(this, MainActivity::class.java),
             PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
         )
-
-        val stopIntent = Intent(this, ForensicMonitorService::class.java).apply {
-            action = ACTION_STOP
-        }
-        val stopPendingIntent = PendingIntent.getService(
-            this, 1, stopIntent,
+        val stopIntent = PendingIntent.getService(
+            this, 1,
+            Intent(this, ForensicMonitorService::class.java).apply { action = ACTION_STOP },
             PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
         )
 
@@ -139,22 +186,17 @@ class ForensicMonitorService : Service() {
             .setSmallIcon(android.R.drawable.ic_lock_idle_lock)
             .setContentTitle("🛡️ VoxTrace Call Protection Active — Processing locally")
             .setContentText("കോൾ സുരക്ഷ സജീവം • Zero cloud upload")
-            .setStyle(
-                NotificationCompat.BigTextStyle().bigText(
-                    "Processing locally on your device. No voice data leaves this phone.\nകോൾ സുരക്ഷ സജീവം — ശബ്ദം ഈ ഫോണിൽ തന്നെ പരിശോധിക്കുന്നു."
-                )
-            )
             .setOngoing(true)
             .setPriority(NotificationCompat.PRIORITY_LOW)
             .setCategory(NotificationCompat.CATEGORY_CALL)
-            .setContentIntent(openPendingIntent)
-            .addAction(android.R.drawable.ic_menu_close_clear_cancel, "Stop", stopPendingIntent)
+            .setContentIntent(openIntent)
+            .addAction(android.R.drawable.ic_menu_close_clear_cancel, "Stop", stopIntent)
             .build()
     }
 
     private fun teardownAndStop() {
         isRunning.set(false)
-        lastOverlayThreatState = null
+        resetCounters()
         streamManager?.stop()
         streamManager = null
         FloatingOverlayService.hide(applicationContext)
@@ -165,7 +207,6 @@ class ForensicMonitorService : Service() {
             @Suppress("DEPRECATION")
             stopForeground(true)
         }
-        Log.i(TAG, "Foreground notification & overlay removed. Calling stopSelf().")
         stopSelf()
     }
 
@@ -173,7 +214,6 @@ class ForensicMonitorService : Service() {
         if (isRunning.get() || streamManager != null) {
             teardownAndStop()
         }
-        Log.i(TAG, "Service destroyed cleanly — zero idle battery drain.")
         super.onDestroy()
     }
 
@@ -185,12 +225,8 @@ class ForensicMonitorService : Service() {
                 CHANNEL_ID,
                 "VoxTrace Call Protection",
                 NotificationManager.IMPORTANCE_LOW
-            ).apply {
-                description = "Displays an active badge while VoxTrace monitors a call locally."
-                setShowBadge(false)
-            }
-            val manager = getSystemService(NotificationManager::class.java)
-            manager.createNotificationChannel(channel)
+            ).apply { setShowBadge(false) }
+            getSystemService(NotificationManager::class.java).createNotificationChannel(channel)
         }
     }
 }
