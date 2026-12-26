@@ -41,6 +41,11 @@ try:
 except Exception:
     SD_AVAILABLE = False
 
+# --- Public Pilot Feedback Google Form URL ---
+FEEDBACK_FORM_URL = (
+    "https://docs.google.com/forms/d/e/1FAIpQLSdX9K8taMHPFQOPssLFNeYOiWSQitAo4thuqUqsZROw5a6VGQ/viewform?usp=header"
+)
+
 # --- Ensure Project Root Is Present in Python Path ---
 ROOT_DIR = Path(__file__).resolve().parent
 if not (ROOT_DIR / "src").exists():
@@ -457,7 +462,7 @@ button[data-baseweb="tab"] div p {{
     background-color: var(--card-bg) !important;
 }}
 
-/* Action & Download Buttons */
+/* Action, Download & Link Buttons */
 div.stButton > button:first-child {{
     font-size: 19px !important;
     font-weight: 700 !important;
@@ -519,6 +524,37 @@ div.stDownloadButton > button:first-child div,
 div.stDownloadButton > button:first-child span {{
     color: var(--dl-btn-text) !important;
     font-size: 18px !important;
+    font-weight: 700 !important;
+}}
+
+/* High-Contrast Google Form Feedback Link Button */
+div.stLinkButton > a {{
+    font-size: 17px !important;
+    font-weight: 700 !important;
+    padding: 12px 18px !important;
+    border-radius: 10px !important;
+    min-height: 52px !important;
+    background-color: #059669 !important;
+    color: #FFFFFF !important;
+    border: 2px solid #047857 !important;
+    text-decoration: none !important;
+    display: flex !important;
+    align-items: center !important;
+    justify-content: center !important;
+    width: 100% !important;
+    box-shadow: 0 2px 6px rgba(5, 150, 105, 0.25) !important;
+}}
+
+div.stLinkButton > a:hover {{
+    background-color: #047857 !important;
+    color: #FFFFFF !important;
+}}
+
+div.stLinkButton > a p,
+div.stLinkButton > a div,
+div.stLinkButton > a span {{
+    color: #FFFFFF !important;
+    font-size: 17px !important;
     font-weight: 700 !important;
 }}
 
@@ -796,6 +832,11 @@ TRANSLATIONS = {
         "btn_download_pdf": "📄 Download Forensic Dossier (PDF)",
         "btn_download_json": "💻 Download Forensic Audit Log (JSON)",
 
+        # Public Feedback Google Form Keys
+        "btn_feedback_form": "📝 Share Feedback / അഭിപ്രായം അറിയിക്കുക",
+        "feedback_card_title": "🗣️ Did VoxTrace Help You? (Takes < 1 Minute)",
+        "feedback_card_desc": "Share your experience on our short bilingual Google Form so we can improve voice-scam protection for families.",
+
         # Day 9 3-Mode Localization Keys
         "live_heading": "Live Call Tracker & Simulation Suite",
         "live_desc": "Multi-mode call security monitor analyzing continuous 2.5-second sliding acoustic windows.",
@@ -879,6 +920,11 @@ TRANSLATIONS = {
         "btn_download_pdf": "📄 ഫോറൻസിക് ഡോസിയർ ഡൗൺലോഡ് ചെയ്യുക (PDF)",
         "btn_download_json": "💻 ഫോറൻസിക് ഓഡിറ്റ് ലോഗ് (JSON)",
 
+        # Public Feedback Google Form Keys
+        "btn_feedback_form": "📝 അഭിപ്രായം അറിയിക്കുക / Share Feedback",
+        "feedback_card_title": "🗣️ VoxTrace നിങ്ങളെ സഹായിച്ചോ? (1 മിനിറ്റിൽ താഴെ മതി)",
+        "feedback_card_desc": "ഈ സേവനം കൂടുതൽ മെച്ചപ്പെടുത്താൻ നിങ്ങളുടെ അഭിപ്രായം ഞങ്ങളുടെ ഗൂഗിൾ ഫോമിൽ രേഖപ്പെടുത്തുക.",
+
         # Day 9 3-Mode Localization Keys
         "live_heading": "ലൈവ് കോൾ ട്രാക്കർ & സിമുലേഷൻ സ്യൂട്ട്",
         "live_desc": "2.5 സെക്കൻഡ് തുടർച്ചയായ ശബ്ദ വിൻഡോകൾ വിശകലനം ചെയ്ത് ഫോൺ കോളുകൾ തത്സമയം നിരീക്ഷിക്കുന്നു.",
@@ -899,6 +945,39 @@ TRANSLATIONS = {
         "metric_stream_delta": "സ്മൂത്ത്നസ്സ് (Delta Var)"
     }
 }
+
+
+# --- Reusable Public Feedback Button Helper ---
+def render_google_form_button(label: str, use_container_width: bool = True) -> None:
+    if hasattr(st, "link_button"):
+        st.link_button(label, FEEDBACK_FORM_URL, use_container_width=use_container_width)
+    else:
+        st.markdown(
+            f"""
+            <a href="{FEEDBACK_FORM_URL}" target="_blank" rel="noopener noreferrer"
+               style="display:flex; align-items:center; justify-content:center; width:100%;
+                      min-height:52px; padding:12px 18px; border-radius:10px;
+                      background-color:#059669; color:#FFFFFF !important; font-size:17px;
+                      font-weight:700; text-decoration:none; border:2px solid #047857;">
+                {label}
+            </a>
+            """,
+            unsafe_allow_html=True,
+        )
+
+
+def render_post_verdict_feedback_card(t_dict: dict) -> None:
+    st.markdown(
+        f"""
+        <div class="accessibility-card" style="border-color: #059669 !important;">
+            <strong>{t_dict['feedback_card_title']}</strong><br>
+            <span style="font-size: 16px;">{t_dict['feedback_card_desc']}</span>
+        </div>
+        """,
+        unsafe_allow_html=True,
+    )
+    render_google_form_button(t_dict["btn_feedback_form"], use_container_width=True)
+
 
 # --- Audio Pre-check Helper ---
 def inspect_audio_buffer(file_bytes: bytes, filename: str = "audio.wav"):
@@ -921,6 +1000,7 @@ def inspect_audio_buffer(file_bytes: bytes, filename: str = "audio.wav"):
             except OSError:
                 pass
 
+
 # --- Live Hardware Mic Capture Helper ---
 def capture_live_mic_slice(duration_sec=2.5, sample_rate=16000):
     """Directly records a real 2.5-second buffer from the computer's hardware microphone."""
@@ -937,6 +1017,7 @@ def capture_live_mic_slice(duration_sec=2.5, sample_rate=16000):
         return recording.flatten(), sample_rate
     except Exception:
         return None, sample_rate
+
 
 # --- Header Top Controls ---
 header_left, header_mid, header_right = st.columns([3, 1, 1])
@@ -990,6 +1071,7 @@ with st.sidebar:
         <span style="font-size: 16px;">{t['guide_desc']}</span>
     </div>
     """, unsafe_allow_html=True)
+    render_google_form_button(t["btn_feedback_form"], use_container_width=True)
     st.caption(t["badge_engine_ready"])
 
 render_usability_feedback_widget(lang=st.session_state.lang, theme_name=st.session_state.theme_mode)
@@ -1448,6 +1530,9 @@ if view_selection == t["nav_single"]:
             </div>
         </div>
         """, unsafe_allow_html=True)
+
+        # --- Public Pilot Feedback Call-to-Action Card (Google Form) ---
+        render_post_verdict_feedback_card(t)
 
         # --- DAY 10: BSA / SECTION 65B FORENSIC EVIDENCE DOSSIER EXPORT ---
         st.markdown("---")
@@ -1919,6 +2004,9 @@ elif view_selection == t["nav_compare"]:
             </div>
         </div>
         """, unsafe_allow_html=True)
+
+        # --- Public Pilot Feedback Call-to-Action Card (Google Form) ---
+        render_post_verdict_feedback_card(t)
 
         # --- DAY 10: DUAL COMPARISON BSA / SECTION 65B DOSSIER EXPORT ---
         st.markdown("---")
